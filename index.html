@@ -40,6 +40,7 @@ ul.todo li:before{content:"";position:absolute;left:2px;top:11px;width:18px;heig
 ul.todo li.done{color:var(--mut);text-decoration:line-through}
 ul.todo li.done:before{background:var(--ok);border-color:var(--ok)}
 ul.todo li.hi{color:#fde68a}
+ul.bul{margin:0;padding-left:18px}ul.bul li{padding:5px 0}
 .banner{border-radius:12px;padding:10px 12px;margin-bottom:12px;font-weight:700}
 nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#0f141b;border-top:1px solid #222a35;padding-bottom:env(safe-area-inset-bottom);z-index:6}
 nav button{flex:1;background:none;border:0;color:var(--mut);padding:10px 0 12px;font-size:12px;font-weight:600}
@@ -96,6 +97,7 @@ const params = new URLSearchParams(location.search);
 if (params.get('k')) localStorage.setItem('lofer-key', params.get('k'));
 const KEY = localStorage.getItem('lofer-key') || '';
 const RACER = !!KEY;
+const FANS = !RACER && (location.pathname.startsWith('/live') || params.has('fans'));
 let D = null, legs = [], CP = [];   // CP[i]: i=0 start ... 26 finish
 let events = {};                    // id -> event
 const SIM = localStorage.getItem('lofer-sim'); // fake 'now' offset in ms when in test mode
@@ -136,9 +138,10 @@ function addEvent(cp, type, t) {
   const e = {id: Math.random().toString(36).slice(2) + Date.now().toString(36), cp, type, t, by: 'racer'};
   upsert(e); return e;
 }
+function lastPos() { const p = live().filter(e => e.type === 'pos').sort((a, b) => T(b.t) - T(a.t)); return p[0] || null; }
 function actuals() {
   const A = {}, Dp = {};
-  for (const e of live()) (e.type === 'arr' ? A : Dp)[e.cp] = e.t;
+  for (const e of live()) { if (e.type === 'arr') A[e.cp] = e.t; else if (e.type === 'dep') Dp[e.cp] = e.t; }
   return {A, Dp};
 }
 
@@ -226,6 +229,11 @@ function project() {
     if (A[i] != null) arr = T(A[i]);
     else {
       arr = P.dep[i - 1] + L.mv * M * ratio;
+      const fx = lastPos();
+      if (fx && fx.cp === i && Dp[i - 1] != null && A[i] == null && T(fx.t) >= T(Dp[i - 1])) {
+        const done = Math.max(0, Math.min(1, (fx.km - (L.km - L.leg)) / L.leg));
+        arr = T(fx.t) + (1 - done) * L.mv * M * ratio; P.gps = fx;
+      }
       // if we're on this leg and overdue, the arrival can't be earlier than now
       if (Dp[i - 1] != null && A[i] == null && arr < now()) arr = now();
     }
@@ -308,8 +316,8 @@ function render() {
   const dirty = Object.values(events).filter(e => e.dirty).length;
   document.getElementById('sync').textContent = (online ? '● online' : '○ offline') +
     (dirty ? ` · ${dirty} check-in${dirty > 1 ? 's' : ''} waiting to send` : lastSync ? ' · synced ' + dur((Date.now() - lastSync) / M) + ' ago' : '');
-  document.getElementById('who').textContent = RACER ? 'Mike & Bobby · racer' : 'Mike & Bobby · team';
-  if (view === 'now') renderNow(P, S, st);
+  document.getElementById('who').textContent = RACER ? 'Mike & Bobby · racer' : FANS ? 'Mike & Bobby · LIVE' : 'Mike & Bobby · team';
+  if (view === 'now') (FANS ? renderFans : renderNow)(P, S, st);
   if (view === 'plan') renderPlan(P, S);
   if (view === 'log') renderLog(S);
   if (view === 'info') renderInfo();
@@ -322,7 +330,7 @@ function lastUpdateLine(S) {
 function renderNow(P, S, st) {
   const v = document.getElementById('v-now'); let h = '';
   if (SIM != null) h += `<div class="banner" style="background:#4c1d95">TEST MODE · pretend time ${dt(now())} · nothing is sent to the team. Exit in the Info tab.</div>`;
-  if (!RACER) h += `<div class="banner" style="background:#1e293b">Team view · ${lastUpdateLine(S)}. If this gets old, check the race tracker (Info tab).</div>`;
+  if (!RACER && !FANS) h += `<div class="banner" style="background:#1e293b">Team view · ${lastUpdateLine(S)}. If this gets old, check the race tracker (Info tab).</div>`;
   if (S.kind === 'pre') {
     const t = T(D.start);
     h += `<div class="card"><h3>Before the start</h3><h2>Start · Wed 16 Dec 14:00</h2><div class="big">${t > now() ? dur((t - now()) / M) : 'GO'}</div>
@@ -350,10 +358,11 @@ function renderNow(P, S, st) {
     h += todoTrail(i, dep, P);
     if (RACER) h += `<button class="btn" onclick="ask(${i},'arr')">Arrived at ${CP[i].name}</button>`;
   }
+  h += awardsCard(P, S);
   h += statsCard(P, S);
   h += finishCard(P);
   v.innerHTML = h;
-  v.querySelectorAll('#todo li').forEach(li => li.onclick = () => { toggleTodo(li.dataset.k); li.classList.toggle('done'); });
+  v.querySelectorAll('#todo li, #todo2 li').forEach(li => li.onclick = () => { toggleTodo(li.dataset.k); li.classList.toggle('done'); });
 }
 function cutoffLine(i, depT) {
   const c = nextCutoff(i); if (!c) return '';
@@ -368,12 +377,15 @@ function nextLegCard(i, depT, P, preview) {
   let pos = '';
   if (!preview) {
     const frac = Math.max(0, Math.min(1, el2 / projMin));
-    pos = `<div class="sm mut">On the trail ${dur(el2)} · estimated ~${(L.leg * frac).toFixed(1)} of ${L.leg} km done</div>`;
+    const fx = lastPos(), hasFix = fx && fx.cp === i && T(fx.t) >= depT;
+    const kmDone = hasFix ? fx.km - (L.km - L.leg) : L.leg * frac;
+    pos = `<div class="sm mut">On the trail ${dur(el2)} · ${hasFix ? '📍 GPS ' + dur((now() - T(fx.t)) / M) + ' ago: ' : 'estimated '}~${Math.max(0, kmDone).toFixed(1)} of ${L.leg} km done · ${Math.max(0, L.leg - kmDone).toFixed(1)} km to ${CP[i].name}</div>
+      ${RACER ? `<button class="btn sec" style="margin-top:8px" onclick="gpsFix(${i})">📍 Where am I? (GPS, no signal needed)</button>` : ''}`;
   }
   const toLatest = (T(L.sarr) - now()) / M;
   return `<div class="card"><h3>${preview ? 'Up next' : 'Now: heading to'} · ${CP[i].name}</h3>
     <h2>${L.leg} km · <span style="color:var(--acc)">+${L.up} m</span> / −${L.down} m</h2>${pos}
-    ${legProfile(i, preview ? 0 : Math.max(0, Math.min(1, el2 / projMin)))}
+    ${legProfile(i, preview ? 0 : Math.max(0, Math.min(1, (estKm(P, state()) - (L.km - L.leg)) / L.leg)))}
     <div class="grid" style="margin-top:8px">
       <div class="stat"><div class="l">Target pace</div><div class="v">${pace(L.mv, L.leg)}<span class="sm">/km</span></div><div class="s">~${dur(L.mv)} moving</div></div>
       <div class="stat"><div class="l">Slowest safe</div><div class="v">${pace(L.smv, L.leg)}<span class="sm">/km</span></div><div class="s">~${dur(L.smv)}</div></div>
@@ -389,7 +401,7 @@ function todoTrail(i, dep, P) {
   const items = [`Next 21 g Almost Monday in ~${Math.round(nextAM)} min (every 30 min)`, `Next bar/gel in ~${Math.round(nextBar)} min (every hour)`, 'Sip to thirst + electrolytes; salt cap each hour when hot'];
   if (isNight(now())) items.push('Night: walk the rough bits, eyes on the reflective markers. Sleepy? Caffeinated gel, or a 20 min nap at the next CP.');
   if (legs[i - 1].up > 600) items.push(`Big climb on this leg (+${legs[i - 1].up} m): poles out, hike it, keep the effort easy.`);
-  return `<div class="card"><h3>On the trail</h3><ul class="todo">${items.map(t => `<li>${t}</li>`).join('')}</ul></div>`;
+  return `<div class="card"><h3>On the trail</h3><ul class="todo" id="todo2">${items.map((t, k) => `<li data-k="t${i}-${k}" class="${todoDone('t' + i + '-' + k) ? 'done' : ''}">${t}</li>`).join('')}</ul></div>`;
 }
 // ---------- fun stats ----------
 const TOTAL_UP = 10491, RACE_KM = 325.6, RACE_H = 92;
@@ -441,6 +453,97 @@ function statsCard(P, S) {
     <div style="margin-top:8px;font-size:20px;letter-spacing:2px" title="milestones">${done.map(m => m.e).join('')}<span style="opacity:.25">${ms.filter(m => m.km > km).map(m => m.e).join('')}</span></div>
   </div>`;
 }
+// ---------- fan view ----------
+function kmTime(km, S) { // when was this km passed (from check-ins), or null
+  for (let i = 1; i <= 26; i++) { const L = legs[i - 1], a = L.km - L.leg;
+    if (km > a && km <= L.km && S.A[i] != null && S.Dp[i - 1] != null) return T(S.Dp[i - 1]) + (km - a) / L.leg * (T(S.A[i]) - T(S.Dp[i - 1])); }
+  return null;
+}
+function feed(P, S) {
+  const f = [], kmNow = estKm(P, S);
+  if (S.Dp[0] != null) f.push({t: T(S.Dp[0]), e: '🚦', x: 'Started the LoFER 200!'});
+  for (let i = 1; i <= 26; i++) {
+    if (S.A[i] != null) { const L = legs[i - 1], df = (T(L.arr) - T(S.A[i])) / M;
+      f.push({t: T(S.A[i]), e: '📍', x: `Reached <b>${CP[i].name}</b> · ${L.km} km · ${Math.abs(df) < 15 ? 'right on plan' : df > 0 ? dur(df) + ' ahead of plan' : dur(-df) + ' behind plan'}`}); }
+    if (S.Dp[i] != null && i < 26) f.push({t: T(S.Dp[i]), e: '👟', x: `Left ${CP[i].name} after ${dur((T(S.Dp[i]) - T(S.A[i] || S.Dp[i])) / M)}`});
+  }
+  for (const m of milestones()) if (m.km <= kmNow) { const t = kmTime(m.km, S); f.push({t: t || now(), e: m.e, x: `<b>${m.n}</b>${t ? '' : ' (just now, estimated)'}`}); }
+  for (const a of awards(P, S)) if (a.e !== '🚦') f.push({t: a.t, e: a.e, x: `Award: <b>${a.n}</b> · ${a.d}`});
+  return f.filter(x => x.t <= now()).sort((a, b) => b.t - a.t);
+}
+function fanStatus(P, S) {
+  if (S.kind === 'pre') { const t = T(D.start) - now(); return [`Start in ${dur(t / M)}`, 'Wed 16 Dec, 14:00 · 325.6 km · 10,491 m climbing · 92 h limit']; }
+  if (S.kind === 'done') return ['🏆 FINISHED!', `${dur((T(S.A[26]) - T(S.Dp[0])) / M)} for 325.6 km`];
+  if (S.kind === 'at') { const i = S.last, r = P.rule[i], arr = T(S.A[i]), inSleep = r.sleep && now() < arr + r.sleep * M + 20 * M && now() > arr + 15 * M;
+    return [`${inSleep ? '😴 Sleeping at' : '🛑 At'} ${CP[i].name}${i === 13 ? ' (halfway)' : ''}`, `Arrived ${hm(arr)} · back on the trail around ${hm(P.dep[i])}`]; }
+  const i = S.last + 1, km = estKm(P, S);
+  return [`🏃 On the way to ${CP[i].name}`, `~${Math.max(0, legs[i - 1].km - km).toFixed(1)} km to go · expected ~${hm(P.arr[i])}`];
+}
+function renderFans(P, S) {
+  const v = document.getElementById('v-now'), [head, sub] = fanStatus(P, S), km = estKm(P, S);
+  let h = `<div class="card" style="background:linear-gradient(135deg,#7c2d12,#151b23)"><h3 style="color:#fed7aa">Mike & Bobby · LoFER 200 Mile</h3>
+    <h2 style="font-size:26px">${head}</h2><div class="sm" style="color:#fde68a">${sub}</div>
+    <div style="display:flex;align-items:baseline;gap:10px;margin-top:10px"><div style="font-size:56px;font-weight:900;font-variant-numeric:tabular-nums">${(km / RACE_KM * 100).toFixed(1)}%</div><div class="mut">done · ${km.toFixed(1)} km</div></div>
+    ${legsStrip(S)}</div>`;
+  if (S.kind !== 'pre') {
+    const nx = milestones().find(m => m.km > km);
+    if (nx) h += `<div class="card"><h3>Next milestone</h3><h2>${nx.e} ${nx.n}</h2><div class="mut">in ${(nx.km - km).toFixed(1)} km${kmEta(nx.km, P) ? ' · around ' + dt(kmEta(nx.km, P)) : ''}</div></div>`;
+    h += `<div class="card"><h3>When to expect them</h3><div class="grid">
+      ${S.A[13] == null ? `<div class="stat"><div class="l">Halfway (Base)</div><div class="v">${dt(P.arr[13])}</div><div class="s">supporters can see them here</div></div>` : ''}
+      <div class="stat"><div class="l">Finish</div><div class="v">${dt(P.arr[26])}</div><div class="s">cutoff Sun 10:00 · buckles 10:30</div></div></div></div>`;
+  }
+  h += awardsCard(P, S) + statsCard(P, S);
+  const fd = feed(P, S);
+  if (fd.length) h += `<div class="card"><h3>Live feed</h3>${fd.slice(0, 25).map(x => `<div class="ev"><div><span style="font-size:18px">${x.e}</span> ${x.x}</div><div class="sm mut" style="margin-left:8px">${dt(x.t)}</div></div>`).join('')}</div>`;
+  h += `<div class="card sm mut">Times are estimates from checkpoint check-ins and can lag by a few hours when there's no signal in the forest. Official tracking: ${localStorage.getItem('lofer-trk') ? `<a href="${localStorage.getItem('lofer-trk')}">race tracker</a>` : 'see Live Adventure\'s Facebook page'}.</div>`;
+  v.innerHTML = h;
+}
+function kmEta(km, P) { for (let i = 1; i <= 26; i++) { const L = legs[i - 1], a = L.km - L.leg; if (km > a && km <= L.km) return P.dep[i - 1] + (km - a) / L.leg * (P.arr[i] - P.dep[i - 1]); } return null; }
+function legsStrip(S) {
+  return `<div style="display:flex;gap:2px;margin-top:10px">${legs.map(L => `<div title="${L.name}" style="flex:${L.leg};height:10px;border-radius:2px;background:${S.A[L.i] != null ? 'var(--acc)' : (S.Dp[L.i - 1] != null ? '#fdba74' : '#374151')}"></div>`).join('')}</div>
+    <div class="sm mut" style="display:flex;justify-content:space-between;margin-top:3px"><span>Start</span><span>Halfway</span><span>Finish</span></div>`;
+}
+// ---------- awards ----------
+function awards(P, S) {
+  const out = [], {A, Dp} = S, add = (t, e, n, d) => { if (t != null) out.push({t, e, n, d}); };
+  if (Dp[0] == null) return out;
+  add(T(Dp[0]), '🚦', 'And they\'re off', 'Started ' + dt(T(Dp[0])));
+  let best = 9, streak = 0, quick = 999;
+  for (let i = 1; i <= 26; i++) {
+    if (A[i] == null || Dp[i - 1] == null) break;
+    const L = legs[i - 1], a = T(A[i]), d0 = T(Dp[i - 1]), r = (a - d0) / M / L.mv, from = i === 1 ? 'Start' : CP[i - 1].name;
+    if (nightOverlap(d0, a) && (a - d0) / M > 60) add(a, '🌙', 'Night shift', `${from} → ${CP[i].name} in the dark`);
+    if (dayHeatShare(d0, a) > 0.5) add(a, '☀️', 'Sun survivor', `${from} → ${CP[i].name} in the heat`);
+    if (L.up >= 600) add(a, '🐐', 'Mountain goat', `+${L.up} m, ${from} → ${CP[i].name}`);
+    if (i >= 3 && r < best) add(a, '🚀', 'Fastest leg yet', `${from} → ${CP[i].name}, ${Math.round((1 - r) * 100)}% quicker than plan`);
+    best = Math.min(best, r);
+    streak = r < 1 ? streak + 1 : 0; if (streak === 3 || streak === 6) add(a, '🔥', 'On fire', `${streak} legs in a row ahead of plan`);
+    if (CP[i].name === 'Blouberg') add(a, '🗻', 'Summit!', `Blouberg sign-in, loop ${L.loop}`);
+    if (i === 13) add(a, '🔄', 'Halfway!', `162.8 km done in ${dur((a - T(Dp[0])) / M)}`);
+    if (i === 5) add(a, '🦉', 'Night 1: no sleep needed', 'Made it to Golf on zero sleep');
+    if (Dp[i] != null) {
+      const st = (T(Dp[i]) - a) / M, ty = cpType(i), dep = T(Dp[i]);
+      if (ty === 'small' && i !== 11 && st <= 10 && st < quick) { add(dep, '⚡', 'Pit crew', `In and out of ${CP[i].name} in ${Math.round(st)} min`); quick = st; }
+      if (i === 11 && st >= 30) add(dep, '😴', 'Power nap', 'Dirt nap at Bravo');
+      if (i === 13) add(dep, st >= 240 ? '🏦' : st >= 150 ? '🛌' : '☕', st >= 240 ? 'Sleep banker' : st >= 150 ? 'Full sleep cycle' : 'Who needs sleep?', `${dur(st)} at halfway`);
+      if (i === 19) add(dep, st >= 110 ? '🛌' : '☕', st >= 110 ? 'Full sleep cycle' : 'Who needs sleep?', `${dur(st)} at Echo, night 3`);
+      if (i === 23 && st >= 55) add(dep, '😴', 'Power nap', 'Night-4 nap at Echo');
+      if (L.cut) add(dep, '✂️', 'Cutoff beaten', `Left ${CP[i].name} ${dur((T(L.cut) - dep) / M)} before the cutoff`);
+    }
+  }
+  if (A[26] != null) add(T(A[26]), '🏆', 'LoFER 200 finishers', `${dur((T(A[26]) - T(Dp[0])) / M)} for 325.6 km`);
+  // sunrises
+  for (let t = T(Dp[0]), n = 0; t < Math.min(now(), A[26] ? T(A[26]) : 1e15); t += 15 * M)
+    if (hourOf(t) === 5 && new Date(t).getMinutes() >= 30 && new Date(t).getMinutes() < 45) add(t, '🌅', 'Sunrise #' + (++n), n === 1 ? 'First night done' : `Night ${n} done`);
+  return out.filter(a => a.t <= now()).sort((a, b) => a.t - b.t);
+}
+function awardsCard(P, S) {
+  const aw = awards(P, S); if (!aw.length) return '';
+  const last = aw[aw.length - 1];
+  return `<div class="card"><h3>Awards · ${aw.length}</h3>
+    <div class="banner" style="background:#422006;margin-bottom:8px"><span style="font-size:22px">${last.e}</span> ${last.n}<div class="sm" style="font-weight:400">${last.d} · ${dt(last.t)}</div></div>
+    <div style="display:flex;flex-wrap:wrap;gap:6px">${aw.slice(0, -1).reverse().map(a => `<span class="pill" style="background:var(--card2);color:var(--tx);font-weight:500" title="${a.d}">${a.e} ${a.n}</span>`).join('')}</div></div>`;
+}
 function finishCard(P) {
   const fin = P.arr[26], ind = P.dep[24];
   const indAh = (T(legs[23].cut) - ind) / M, finAh = (T(legs[25].cut) - fin) / M;
@@ -482,7 +585,12 @@ function renderPlan(P, S) {
 function estKm(P, S) {
   if (S.kind === 'pre') return 0; if (S.kind === 'done') return 325.6;
   if (S.kind === 'at') return legs[S.last - 1].km;
-  const i = S.last + 1, L = legs[i - 1], dep = T(S.Dp[S.last]), frac = Math.max(0, Math.min(1, (now() - dep) / M / (L.mv * P.ratio)));
+  const i = S.last + 1, L = legs[i - 1], dep = T(S.Dp[S.last]);
+  const fx = lastPos();
+  if (fx && fx.cp === i && T(fx.t) >= dep) { // GPS fix on this leg: start there and move on at planned speed
+    const v = L.leg / (L.mv * P.ratio); return Math.min(L.km - 0.1, fx.km + Math.max(0, (now() - T(fx.t)) / M) * v);
+  }
+  const frac = Math.max(0, Math.min(1, (now() - dep) / M / (L.mv * P.ratio)));
   return L.km - L.leg + L.leg * frac;
 }
 function elevationAll(P, S) {
@@ -500,7 +608,7 @@ function nearestPt(k) { let best = D.track[0]; for (const p of D.track) if (Math
 function renderLog(S) {
   const ev = live().sort((a, b) => a.cp - b.cp || (a.type === 'arr' ? -1 : 1));
   let h = `<div class="card"><h3>Check-ins</h3>${ev.length ? '' : '<p class="mut">None yet.</p>'}` + ev.map(e =>
-    `<div class="ev"><div><b>${e.type === 'arr' ? 'Arrived' : 'Left'} ${e.cp === 0 ? 'Start' : CP[e.cp].name}</b> <span class="mut sm">${e.cp ? legs[e.cp - 1].km + ' km' : ''}</span><br><span class="sm">${dt(T(e.t))}${e.dirty ? ' · not sent yet' : ''}</span></div>
+    `<div class="ev"><div><b>${e.type === 'pos' ? '📍 GPS fix, ' + e.km.toFixed(1) + ' km, to' : e.type === 'arr' ? 'Arrived' : 'Left'} ${e.cp === 0 ? 'Start' : CP[e.cp].name}</b> <span class="mut sm">${e.cp ? legs[e.cp - 1].km + ' km' : ''}</span><br><span class="sm">${dt(T(e.t))}${e.dirty ? ' · not sent yet' : ''}</span></div>
      ${RACER ? `<div><button onclick="editEv('${e.id}')">Edit</button><button onclick="delEv('${e.id}')">Delete</button></div>` : ''}</div>`).join('') + '</div>';
   if (RACER) h += `<div class="card"><h3>Forgot to tap?</h3><p class="sm mut">Add a missed check-in with the right time. The plan recalculates from it.</p><button class="btn sec" onclick="manual()">Add a check-in manually</button></div>`;
   document.getElementById('v-log').innerHTML = h;
@@ -508,14 +616,14 @@ function renderLog(S) {
 function renderInfo() {
   const team = location.origin + location.pathname;
   document.getElementById('v-info').innerHTML = `
-  <div class="card"><h3>Links</h3><p class="sm">Team & pacers (read-only): <a href="${team}">${team}</a><br>Kit list: <a href="${KIT_SHEET}" target="_blank">Google Sheet</a><br>Race tracker: <span id="trk">${localStorage.getItem('lofer-trk') ? `<a href="${localStorage.getItem('lofer-trk')}" target="_blank">open</a>` : 'posted on race day'}</span> <button class="btn sec" style="display:inline;width:auto;padding:4px 10px;font-size:13px" onclick="setTrk()">set</button></p>
+  <div class="card"><h3>Links</h3><p class="sm">Team & pacers (read-only): <a href="${team}">${team}</a><br>Fans (live stats, shareable): <a href="${location.origin}/live">${location.origin}/live</a><br>Kit list: <a href="${KIT_SHEET}" target="_blank">Google Sheet</a><br>Race tracker: <span id="trk">${localStorage.getItem('lofer-trk') ? `<a href="${localStorage.getItem('lofer-trk')}" target="_blank">open</a>` : 'posted on race day'}</span> <button class="btn sec" style="display:inline;width:auto;padding:4px 10px;font-size:13px" onclick="setTrk()">set</button></p>
   <p class="sm">Race office: <a href="tel:${RACE_PHONE.replace(/ /g, '')}">${RACE_PHONE}</a> · <a href="mailto:${RACE_MAIL}">${RACE_MAIL}</a></p></div>
-  <div class="card"><h3>Rules that cost you</h3><ul class="todo">
+  <div class="card"><h3>Rules that cost you</h3><ul class="bul">
     <li>Check in at EVERY CP. Missing one = DQ.</li><li>Blouberg summit sign-in on both loops (30 min penalty).</li>
     <li>Carry ≥ 1.5 L between CPs.</li><li>Kit spot checks: 30 min per missing item, > 3 = DQ.</li>
     <li>Cutoffs = must have LEFT the CP: Foxtrot Thu 16:00 · Halfway Fri 17:00 · Golf Sat 16:30 · India Sun 02:00 · Finish Sun 10:00.</li>
     <li>Retiring: hand in number AND tracker at a CP.</li></ul></div>
-  <div class="card"><h3>Strategy</h3><ul class="todo">
+  <div class="card"><h3>Strategy</h3><ul class="bul">
     <li>Even effort. Loop 1 target ~13:20 /km moving; loop 2 ~15:20.</li>
     <li>Time ahead buys sleep, not speed. > 30 min ahead on loop 1 = ease off.</li>
     <li>Real deadline: leave India by Sun 01:00 (cutoff 02:00).</li>
@@ -525,7 +633,7 @@ function renderInfo() {
   <div class="card"><h3>Test mode</h3><p class="sm mut">Pretend it's race time and tap through check-ins. Test check-ins stay on this phone and are never sent; your real check-ins are untouched.</p>
     ${SIM != null ? `<p class="sm">Pretend time: <b>${dt(now())}</b></p><button class="btn sec" onclick="simSet()">Change pretend time</button><button class="btn sec" onclick="simShift(60)">+1 hour</button><button class="btn sec" onclick="simExit()">Exit test mode (wipes test check-ins)</button>`
       : `<button class="btn sec" onclick="simSet()">Start test mode</button>`}</div>
-  <div class="card sm mut">LoFER OS v2 · plan from 13 Dec · ${RACER ? 'racer mode (this phone can log check-ins)' : 'team mode (read-only)'}</div>`;
+  <div class="card sm mut">LoFER OS v3 · plan from 13 Dec · ${RACER ? 'racer mode (this phone can log check-ins)' : 'team mode (read-only)'}</div>`;
 }
 function simSet() {
   sheet(`<h2 style="margin:0 0 6px">Pretend time</h2><input type="datetime-local" id="tin" value="${toLocalInput(SIM != null ? now() : T(D.start) - 30 * M)}"><button class="btn" onclick="simGo()">Go</button><button class="btn sec" onclick="closeSheet()">Cancel</button>`);
@@ -533,6 +641,21 @@ function simSet() {
 function simGo() { localStorage.setItem('lofer-sim', String(T(fromLocalInput(document.getElementById('tin').value)) - Date.now())); location.reload(); }
 function simShift(min) { localStorage.setItem('lofer-sim', String(+SIM + min * M)); location.reload(); }
 function simExit() { localStorage.removeItem('lofer-sim'); localStorage.removeItem('lofer-ev-sim'); location.reload(); }
+// ---------- GPS fix ----------
+function gpsFix(i) {
+  if (!navigator.geolocation) return alert('No GPS on this device');
+  const b = event && event.target; if (b) b.textContent = '📍 Getting a fix…';
+  navigator.geolocation.getCurrentPosition(pos => {
+    const {latitude: la, longitude: lo, accuracy} = pos.coords, L = legs[i - 1];
+    const a = L.km - L.leg - 0.5, z = L.km + 0.5;
+    let best = null, bd = 1e9;
+    for (const p of D.track) { if (p[3] < a || p[3] > z) continue;
+      const d = Math.hypot((p[0] - la) * 111, (p[1] - lo) * 92.5); if (d < bd) { bd = d; best = p; } }
+    if (!best || bd > 1.5) { alert(`You look ${bd.toFixed(1)} km from this leg's route. Check the route on your watch. Not saved.`); render(); return; }
+    live().filter(e => e.type === 'pos').forEach(e => { e.del = 1; e.u = Date.now(); e.dirty = 1; });
+    upsert({id: 'p' + Date.now().toString(36), type: 'pos', cp: i, km: Math.min(L.km, Math.max(L.km - L.leg, best[3])), lat: la, lon: lo, acc: Math.round(accuracy), off: Math.round(bd * 1000), t: new Date(now()).toISOString()});
+  }, err => { alert('No GPS fix: ' + err.message); render(); }, {enableHighAccuracy: true, timeout: 30000, maximumAge: 60000});
+}
 // todo persistence
 function todoDone(k) { return (JSON.parse(localStorage.getItem('lofer-todo') || '{}'))[k]; }
 function toggleTodo(k) { const o = JSON.parse(localStorage.getItem('lofer-todo') || '{}'); o[k] = !o[k]; localStorage.setItem('lofer-todo', JSON.stringify(o)); }
@@ -602,6 +725,7 @@ function updateMap(P, S) {
 }
 
 // ---------- boot ----------
+if (FANS) { document.querySelector('nav button[data-v=log]').remove(); document.querySelector('nav button[data-v=info]').remove(); document.querySelector('nav button[data-v=now]').innerHTML = '<span>●</span>Live'; }
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   view = b.dataset.v; document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
   document.querySelectorAll('main > section').forEach(s => s.classList.toggle('hide', s.id !== 'v-' + view));

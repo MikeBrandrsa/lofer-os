@@ -10,3 +10,8 @@
   for = "/index.html"
   [headers.values]
     Cache-Control = "no-cache"
+
+[[redirects]]
+  from = "/live"
+  to = "/index.html"
+  status = 200
