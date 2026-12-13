@@ -98,6 +98,9 @@ const KEY = localStorage.getItem('lofer-key') || '';
 const RACER = !!KEY;
 let D = null, legs = [], CP = [];   // CP[i]: i=0 start ... 26 finish
 let events = {};                    // id -> event
+const SIM = localStorage.getItem('lofer-sim'); // fake 'now' offset in ms when in test mode
+const EVKEY = SIM != null ? 'lofer-ev-sim' : 'lofer-ev';
+if (SIM != null) window.__offset = +SIM;
 let lastSync = 0, online = navigator.onLine, view = 'now', mapObj = null;
 const M = 60000;
 
@@ -123,8 +126,8 @@ function nightOverlap(a, b) { for (let t = a; t < b; t += 15 * M) if (isNight(t)
 function dayHeatShare(a, b) { let n = 0, h = 0; for (let t = a; t < b; t += 15 * M) { n++; const x = hourOf(t); if (x >= 10 && x < 17) h++; } return n ? h / n : 0; }
 
 // ---------- events ----------
-function loadLocal() { try { events = JSON.parse(localStorage.getItem('lofer-ev') || '{}'); } catch { events = {}; } }
-function saveLocal() { localStorage.setItem('lofer-ev', JSON.stringify(events)); }
+function loadLocal() { try { events = JSON.parse(localStorage.getItem(EVKEY) || '{}'); } catch { events = {}; } }
+function saveLocal() { localStorage.setItem(EVKEY, JSON.stringify(events)); }
 function live() { return Object.values(events).filter(e => !e.del); }
 function upsert(e) { e.u = Date.now(); e.dirty = 1; events[e.id] = e; saveLocal(); render(); syncSoon(); }
 function addEvent(cp, type, t) {
@@ -143,6 +146,7 @@ function actuals() {
 let syncTimer = null;
 function syncSoon() { clearTimeout(syncTimer); syncTimer = setTimeout(sync, 300); }
 async function sync() {
+  if (SIM != null) { online = false; render(); return; }
   try {
     const dirty = Object.values(events).filter(e => e.dirty);
     let r;
@@ -317,6 +321,7 @@ function lastUpdateLine(S) {
 }
 function renderNow(P, S, st) {
   const v = document.getElementById('v-now'); let h = '';
+  if (SIM != null) h += `<div class="banner" style="background:#4c1d95">TEST MODE · pretend time ${dt(now())} · nothing is sent to the team. Exit in the Info tab.</div>`;
   if (!RACER) h += `<div class="banner" style="background:#1e293b">Team view · ${lastUpdateLine(S)}. If this gets old, check the race tracker (Info tab).</div>`;
   if (S.kind === 'pre') {
     const t = T(D.start);
@@ -345,6 +350,7 @@ function renderNow(P, S, st) {
     h += todoTrail(i, dep, P);
     if (RACER) h += `<button class="btn" onclick="ask(${i},'arr')">Arrived at ${CP[i].name}</button>`;
   }
+  h += statsCard(P, S);
   h += finishCard(P);
   v.innerHTML = h;
   v.querySelectorAll('#todo li').forEach(li => li.onclick = () => { toggleTodo(li.dataset.k); li.classList.toggle('done'); });
@@ -384,6 +390,56 @@ function todoTrail(i, dep, P) {
   if (isNight(now())) items.push('Night: walk the rough bits, eyes on the reflective markers. Sleepy? Caffeinated gel, or a 20 min nap at the next CP.');
   if (legs[i - 1].up > 600) items.push(`Big climb on this leg (+${legs[i - 1].up} m): poles out, hike it, keep the effort easy.`);
   return `<div class="card"><h3>On the trail</h3><ul class="todo">${items.map(t => `<li>${t}</li>`).join('')}</ul></div>`;
+}
+// ---------- fun stats ----------
+const TOTAL_UP = 10491, RACE_KM = 325.6, RACE_H = 92;
+const MILES = [[5, 'First parkrun', '🏃'], [21.1, 'Half marathon', '🥈'], [42.2, 'Marathon #1', '🏅'], [56, 'A Two Oceans', '🌊'], [84.4, 'Marathon #2', '🏅'],
+  [87.8, 'A whole Comrades', '🇿🇦'], [100, '100 km', '💯'], [126.6, 'Marathon #3', '🏅'], [160.9, '100 miles', '🦅'], [162.8, 'HALFWAY', '🔄'],
+  [168.8, 'Marathon #4', '🏅'], [175.6, 'Two Comrades', '🇿🇦'], [200, '200 km', '🔥'], [211, 'Marathon #5', '🏅'], [253.2, 'Marathon #6', '🏅'],
+  [263.4, 'Three Comrades', '🇿🇦'], [295.4, 'Marathon #7', '🏅'], [300, '300 km', '🤯'], [321.9, '200 MILES', '👑'], [325.6, 'LoFER buckle', '🏆']];
+const VERTS = [[1085, 'Table Mountain from the sea', '⛰'], [3482, 'Mafadi, SA\'s highest peak', '🏔'], [5895, 'Kilimanjaro', '🌋'], [8849, 'EVEREST', '🗻'], [10000, '10,000 m of climbing', '🚀']];
+let CUM = null; // cumulative climb along the track, scaled to the official total
+function cumUp() {
+  if (CUM) return CUM; const t = D.track; CUM = [0];
+  for (let k = 1; k < t.length; k++) CUM.push(CUM[k - 1] + Math.max(0, t[k][2] - t[k - 1][2]));
+  const f = TOTAL_UP / CUM[CUM.length - 1]; CUM = CUM.map(x => x * f); return CUM;
+}
+function upAt(km) { const t = D.track, c = cumUp(); let lo = 0, hi = t.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (t[m][3] <= km) lo = m; else hi = m; } return c[lo]; }
+function kmAtUp(up) { const c = cumUp(); for (let k = 0; k < c.length; k++) if (c[k] >= up) return D.track[k][3]; return RACE_KM; }
+function milestones() {
+  return MILES.map(([km, n, e]) => ({km, n, e})).concat(VERTS.map(([m, n, e]) => ({km: kmAtUp(m), n: 'Climbed ' + n, e, vert: m}))).sort((a, b) => a.km - b.km);
+}
+function statsCard(P, S) {
+  if (S.kind === 'pre') return '';
+  const km = estKm(P, S), up = upAt(km), start = T(S.Dp[0]);
+  const endT = S.kind === 'done' ? T(S.A[26]) : now(), hrs = (endT - start) / 3600000;
+  let sleep = 0; for (let i = 1; i < 26; i++) if (S.Dp[i] != null) sleep += P.rule[i].sleep || 0;
+  let nights = 0; for (let t = start; t < endT; t += 15 * M) if (hourOf(t) === 5 && new Date(t).getMinutes() < 15) nights++;
+  const cps = Object.keys(S.A).length;
+  const moveH = hrs - (() => { let st = 0; for (let i = 1; i <= 26; i++) if (S.A[i] != null) st += ((S.Dp[i] != null ? T(S.Dp[i]) : Math.min(endT, T(S.A[i]))) - T(S.A[i])) / M; return st / 60; })();
+  const ms = milestones(), done = ms.filter(m => m.km <= km), next = ms.find(m => m.km > km);
+  const last = done[done.length - 1];
+  const bar = (pct, col) => `<div style="height:8px;background:#0b0f14;border-radius:6px;margin-top:6px"><div style="height:8px;width:${Math.min(100, pct).toFixed(1)}%;background:${col};border-radius:6px"></div></div>`;
+  const st = (l, v, sub) => `<div class="stat"><div class="l">${l}</div><div class="v">${v}</div><div class="s">${sub}</div></div>`;
+  return `<div class="card"><h3>Race stats ${S.kind === 'done' ? '' : '· live estimate'}</h3>
+    ${last ? `<div class="banner" style="background:#14532d;margin-bottom:10px">${last.e} ${last.n} — done!</div>` : ''}
+    <div class="sm">Distance <b>${km.toFixed(1)} km</b> of ${RACE_KM} · <b>${(km / RACE_KM * 100).toFixed(1)}%</b></div>${bar(km / RACE_KM * 100, 'var(--acc)')}
+    <div class="sm" style="margin-top:8px">Climbing <b>${Math.round(up).toLocaleString('en-ZA')} m</b> of ${TOTAL_UP.toLocaleString('en-ZA')} · <b>${(up / TOTAL_UP * 100).toFixed(1)}%</b></div>${bar(up / TOTAL_UP * 100, 'var(--blue)')}
+    <div class="sm" style="margin-top:8px">Time <b>${dur(hrs * 60)}</b> of ${RACE_H} h · <b>${(hrs / RACE_H * 100).toFixed(1)}%</b></div>${bar(hrs / RACE_H * 100, '#a78bfa')}
+    <div class="grid" style="margin-top:10px">
+      ${st('Marathons', (km / 42.195).toFixed(2), 'of 7.72 in the race')}
+      ${st('Comrades', (km / 87.8).toFixed(2), 'back-to-back')}
+      ${st('Everests', (up / 8849).toFixed(2), Math.round(up / 1085 * 10) / 10 + ' × Table Mountain')}
+      ${st('parkruns', Math.floor(km / 5), '≈ ' + Math.round(km * 1.4) + 'k steps')}
+      ${st('Checkpoints', cps + ' / 26', (26 - cps) + ' to go')}
+      ${st('Nights done', nights + ' / 4', 'sleep so far ~' + dur(sleep))}
+      ${st('Carbs each', '≈ ' + (Math.round(moveH * 62 / 100) / 10) + ' kg', '≈ ' + Math.round(moveH * 2) + ' Almost Mondays')}
+      ${st('Average', km > 1 ? pace(hrs * 60, km) + '/km' : '–', 'all-in, stops included')}
+    </div>
+    ${next ? `<div class="sm" style="margin-top:10px">Next: ${next.e} <b>${next.n}</b> in ${(next.km - km).toFixed(1)} km</div>` : ''}
+    <div style="margin-top:8px;font-size:20px;letter-spacing:2px" title="milestones">${done.map(m => m.e).join('')}<span style="opacity:.25">${ms.filter(m => m.km > km).map(m => m.e).join('')}</span></div>
+  </div>`;
 }
 function finishCard(P) {
   const fin = P.arr[26], ind = P.dep[24];
@@ -466,8 +522,17 @@ function renderInfo() {
     <li>Sleep: Bravo 20 · Halfway 90 (180 if > 1 h ahead and before 05:00) · Echo ~226 90 · night 4: 2 × 20 if sleepwalking. Alarm every time, no snooze.</li>
     <li>Behind: small stops → 5 min · skip optional naps · Echo → 25 min · halfway last (min 2.5 h).</li>
     <li>Fuel: 62 g/h each: 21 g Almost Monday every 30 min + a bar/gel every hour. Caffeine nights 2–4 only.</li></ul></div>
-  <div class="card sm mut">LoFER OS v1 · plan from 13 Dec · ${RACER ? 'racer mode (this phone can log check-ins)' : 'team mode (read-only)'}</div>`;
+  <div class="card"><h3>Test mode</h3><p class="sm mut">Pretend it's race time and tap through check-ins. Test check-ins stay on this phone and are never sent; your real check-ins are untouched.</p>
+    ${SIM != null ? `<p class="sm">Pretend time: <b>${dt(now())}</b></p><button class="btn sec" onclick="simSet()">Change pretend time</button><button class="btn sec" onclick="simShift(60)">+1 hour</button><button class="btn sec" onclick="simExit()">Exit test mode (wipes test check-ins)</button>`
+      : `<button class="btn sec" onclick="simSet()">Start test mode</button>`}</div>
+  <div class="card sm mut">LoFER OS v2 · plan from 13 Dec · ${RACER ? 'racer mode (this phone can log check-ins)' : 'team mode (read-only)'}</div>`;
 }
+function simSet() {
+  sheet(`<h2 style="margin:0 0 6px">Pretend time</h2><input type="datetime-local" id="tin" value="${toLocalInput(SIM != null ? now() : T(D.start) - 30 * M)}"><button class="btn" onclick="simGo()">Go</button><button class="btn sec" onclick="closeSheet()">Cancel</button>`);
+}
+function simGo() { localStorage.setItem('lofer-sim', String(T(fromLocalInput(document.getElementById('tin').value)) - Date.now())); location.reload(); }
+function simShift(min) { localStorage.setItem('lofer-sim', String(+SIM + min * M)); location.reload(); }
+function simExit() { localStorage.removeItem('lofer-sim'); localStorage.removeItem('lofer-ev-sim'); location.reload(); }
 // todo persistence
 function todoDone(k) { return (JSON.parse(localStorage.getItem('lofer-todo') || '{}'))[k]; }
 function toggleTodo(k) { const o = JSON.parse(localStorage.getItem('lofer-todo') || '{}'); o[k] = !o[k]; localStorage.setItem('lofer-todo', JSON.stringify(o)); }
