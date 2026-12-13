@@ -15,3 +15,8 @@
   from = "/live"
   to = "/index.html"
   status = 200
+
+[[redirects]]
+  from = "/team"
+  to = "/index.html"
+  status = 200

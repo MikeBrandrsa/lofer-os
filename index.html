@@ -95,9 +95,11 @@ const KIT_SHEET = 'https://docs.google.com/spreadsheets/d/1VlmYA3RcC_6KnhXFblIsA
 const FUEL = {gph: 62, am: 21, amPerH: 2, barPerH: 1};
 const params = new URLSearchParams(location.search);
 if (params.get('k')) localStorage.setItem('lofer-key', params.get('k'));
-const KEY = localStorage.getItem('lofer-key') || '';
+// The link decides the view: /live = fans, /team = team & pacers (read-only), anything else = racer if this phone has the key
+const FANS = location.pathname.startsWith('/live') || params.has('fans');
+const TEAMP = location.pathname.startsWith('/team');
+const KEY = FANS || TEAMP ? '' : (localStorage.getItem('lofer-key') || '');
 const RACER = !!KEY;
-const FANS = !RACER && (location.pathname.startsWith('/live') || params.has('fans'));
 let D = null, legs = [], CP = [];   // CP[i]: i=0 start ... 26 finish
 let events = {};                    // id -> event
 const SIM = localStorage.getItem('lofer-sim'); // fake 'now' offset in ms when in test mode
@@ -614,7 +616,7 @@ function renderLog(S) {
   document.getElementById('v-log').innerHTML = h;
 }
 function renderInfo() {
-  const team = location.origin + location.pathname;
+  const team = location.origin + '/team';
   document.getElementById('v-info').innerHTML = `
   <div class="card"><h3>Links</h3><p class="sm">Team & pacers (read-only): <a href="${team}">${team}</a><br>Fans (live stats, shareable): <a href="${location.origin}/live">${location.origin}/live</a><br>Kit list: <a href="${KIT_SHEET}" target="_blank">Google Sheet</a><br>Race tracker: <span id="trk">${localStorage.getItem('lofer-trk') ? `<a href="${localStorage.getItem('lofer-trk')}" target="_blank">open</a>` : 'posted on race day'}</span> <button class="btn sec" style="display:inline;width:auto;padding:4px 10px;font-size:13px" onclick="setTrk()">set</button></p>
   <p class="sm">Race office: <a href="tel:${RACE_PHONE.replace(/ /g, '')}">${RACE_PHONE}</a> · <a href="mailto:${RACE_MAIL}">${RACE_MAIL}</a></p></div>
