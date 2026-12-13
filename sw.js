@@ -1,5 +1,5 @@
 // LoFER OS service worker: keeps the whole app usable offline.
-const CACHE = 'lofer-os-v4';
+const CACHE = 'lofer-os-v5';
 const SHELL = ['./', './index.html', './data.json', './manifest.webmanifest', './icon.svg',
   './icon-192.png', './icon-180.png', './vendor/maplibre-gl.js', './vendor/maplibre-gl.css'];
 

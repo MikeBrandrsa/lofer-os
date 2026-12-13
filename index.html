@@ -333,6 +333,8 @@ function renderNow(P, S, st) {
   const v = document.getElementById('v-now'); let h = '';
   if (SIM != null) h += `<div class="banner" style="background:#4c1d95">TEST MODE · pretend time ${dt(now())} · nothing is sent to the team. Exit in the Info tab.</div>`;
   if (!RACER && !FANS) h += `<div class="banner" style="background:#1e293b">Team view · ${lastUpdateLine(S)}. If this gets old, check the race tracker (Info tab).</div>`;
+  const gp = S.kind === 'pre' ? [] : gaps(S);
+  if (gp.length && !FANS) h += `<div class="banner" style="background:#3b1d1d">Missing check-in${gp.length > 1 ? 's' : ''}: ${gp.join(', ')}. Times still work from your latest check-in; add ${gp.length > 1 ? 'them' : 'it'} in the Log tab to keep pace and stats accurate.</div>`;
   if (S.kind === 'pre') {
     const t = T(D.start);
     h += `<div class="card"><h3>Before the start</h3><h2>Start · Wed 16 Dec 14:00</h2><div class="big">${t > now() ? dur((t - now()) / M) : 'GO'}</div>
@@ -340,7 +342,7 @@ function renderNow(P, S, st) {
       ${RACER ? `<button class="btn" onclick="ask(0,'dep')">We've started</button>` : ''}</div>`;
     h += nextLegCard(1, t, P, true);
   } else if (S.kind === 'done') {
-    h += `<div class="card"><h2>🏁 Finished</h2><div class="big">${dt(T(S.A[26]))}</div><p>Total ${dur((T(S.A[26]) - T(S.Dp[0])) / M)}. Buckle ceremony 10:30.</p></div>`;
+    h += `<div class="card"><h2>🏁 Finished</h2><div class="big">${dt(T(S.A[26]))}</div><p>Total ${dur((T(S.A[26]) - startT(S)) / M)}. Buckle ceremony 10:30.</p></div>`;
   } else if (S.kind === 'at') {
     const i = S.last, arr = T(S.A[i]), rule = P.rule[i], L = legs[i - 1];
     const leaveBy = arr + rule.stop * M, left = (leaveBy - now()) / M;
@@ -394,7 +396,7 @@ function nextLegCard(i, depT, P, preview) {
       <div class="stat"><div class="l">${preview ? 'ETA if you leave ' + hm(depT) : 'Projected arrival'}</div><div class="v">${hm(eta)}</div><div class="s">${P.n ? 'your recent pace ×' + P.ratio.toFixed(2) : 'plan pace'}</div></div>
       <div class="stat"><div class="l">Arrive by (latest safe)</div><div class="v">${hm(T(L.sarr))}</div><div class="s">${toLatest >= 0 ? dur(toLatest) + ' from now' : dur(-toLatest) + ' past it'}</div></div>
       <div class="stat"><div class="l">Planned arrival</div><div class="v">${hm(T(L.arr))}</div><div class="s">${day(T(L.arr))}</div></div>
-      <div class="stat"><div class="l">Water · fuel each</div><div class="v">${s.carry.toFixed(1)} L</div><div class="s">${s.am}× AM + ${s.bar} bar/gel${s.night ? ' · 🌙 night' : ''}</div></div>
+      <div class="stat"><div class="l">Water · fuel each</div><div class="v">${s.carry.toFixed(1)} L</div><div class="s">${s.am}× Almost Monday + ${s.bar} bar/gel${s.night ? ' · 🌙 night' : ''}</div></div>
     </div>${cutoffLine(i, null)}</div>`;
 }
 function todoTrail(i, dep, P) {
@@ -424,9 +426,18 @@ function kmAtUp(up) { const c = cumUp(); for (let k = 0; k < c.length; k++) if (
 function milestones() {
   return MILES.map(([km, n, e]) => ({km, n, e})).concat(VERTS.map(([m, n, e]) => ({km: kmAtUp(m), n: 'Climbed ' + n, e, vert: m}))).sort((a, b) => a.km - b.km);
 }
+function startT(S) { return S.Dp[0] != null ? T(S.Dp[0]) : T(D.start); }
+function gaps(S) { // check-ins missing before the latest one
+  const g = []; const last = S.kind === 'at' || S.kind === 'done' ? ['arr', S.last] : ['dep', S.last];
+  for (let i = 0; i <= S.last; i++) {
+    if (i > 0 && S.A[i] == null) g.push('Arrived ' + CP[i].name);
+    if (S.Dp[i] == null && !(i === S.last && last[0] === 'arr')) g.push(i === 0 ? 'Start' : 'Left ' + CP[i].name);
+  }
+  return g;
+}
 function statsCard(P, S) {
   if (S.kind === 'pre') return '';
-  const km = estKm(P, S), up = upAt(km), start = T(S.Dp[0]);
+  const km = estKm(P, S), up = upAt(km), start = startT(S);
   const endT = S.kind === 'done' ? T(S.A[26]) : now(), hrs = (endT - start) / 3600000;
   let sleep = 0; for (let i = 1; i < 26; i++) if (S.Dp[i] != null) sleep += P.rule[i].sleep || 0;
   let nights = 0; for (let t = start; t < endT; t += 15 * M) if (hourOf(t) === 5 && new Date(t).getMinutes() < 15) nights++;
@@ -448,7 +459,7 @@ function statsCard(P, S) {
       ${st('parkruns', Math.floor(km / 5), '≈ ' + Math.round(km * 1.4) + 'k steps')}
       ${st('Checkpoints', cps + ' / 26', (26 - cps) + ' to go')}
       ${st('Nights done', nights + ' / 4', 'sleep so far ~' + dur(sleep))}
-      ${st('Carbs each', '≈ ' + (Math.round(moveH * 62 / 100) / 10) + ' kg', '≈ ' + Math.round(moveH * 2) + ' Almost Mondays')}
+      ${st('Almost Mondays', '≈ ' + Math.max(0, Math.round(moveH * 2)) + ' each', '≈ ' + (moveH * 62 >= 1000 ? (moveH * 0.062).toFixed(1) + ' kg' : Math.max(0, Math.round(moveH * 62)) + ' g') + ' carbs each incl. bars/gels')}
       ${st('Average', km > 1 ? pace(hrs * 60, km) + '/km' : '–', 'all-in, stops included')}
     </div>
     ${next ? `<div class="sm" style="margin-top:10px">Next: ${next.e} <b>${next.n}</b> in ${(next.km - km).toFixed(1)} km</div>` : ''}
@@ -475,7 +486,7 @@ function feed(P, S) {
 }
 function fanStatus(P, S) {
   if (S.kind === 'pre') { const t = T(D.start) - now(); return [`Start in ${dur(t / M)}`, 'Wed 16 Dec, 14:00 · 325.6 km · 10,491 m climbing · 92 h limit']; }
-  if (S.kind === 'done') return ['🏆 FINISHED!', `${dur((T(S.A[26]) - T(S.Dp[0])) / M)} for 325.6 km`];
+  if (S.kind === 'done') return ['🏆 FINISHED!', `${dur((T(S.A[26]) - startT(S)) / M)} for 325.6 km`];
   if (S.kind === 'at') { const i = S.last, r = P.rule[i], arr = T(S.A[i]), inSleep = r.sleep && now() < arr + r.sleep * M + 20 * M && now() > arr + 15 * M;
     return [`${inSleep ? '😴 Sleeping at' : '🛑 At'} ${CP[i].name}${i === 13 ? ' (halfway)' : ''}`, `Arrived ${hm(arr)} · back on the trail around ${hm(P.dep[i])}`]; }
   const i = S.last + 1, km = estKm(P, S);
@@ -508,11 +519,11 @@ function legsStrip(S) {
 // ---------- awards ----------
 function awards(P, S) {
   const out = [], {A, Dp} = S, add = (t, e, n, d) => { if (t != null) out.push({t, e, n, d}); };
-  if (Dp[0] == null) return out;
-  add(T(Dp[0]), '🚦', 'And they\'re off', 'Started ' + dt(T(Dp[0])));
+  if (Dp[0] == null && !Object.keys(A).length) return out;
+  if (Dp[0] != null) add(T(Dp[0]), '🚦', 'And they\'re off', 'Started ' + dt(T(Dp[0])));
   let best = 9, streak = 0, quick = 999;
   for (let i = 1; i <= 26; i++) {
-    if (A[i] == null || Dp[i - 1] == null) break;
+    if (A[i] == null || Dp[i - 1] == null) continue;
     const L = legs[i - 1], a = T(A[i]), d0 = T(Dp[i - 1]), r = (a - d0) / M / L.mv, from = i === 1 ? 'Start' : CP[i - 1].name;
     if (nightOverlap(d0, a) && (a - d0) / M > 60) add(a, '🌙', 'Night shift', `${from} → ${CP[i].name} in the dark`);
     if (dayHeatShare(d0, a) > 0.5) add(a, '☀️', 'Sun survivor', `${from} → ${CP[i].name} in the heat`);
@@ -521,7 +532,7 @@ function awards(P, S) {
     best = Math.min(best, r);
     streak = r < 1 ? streak + 1 : 0; if (streak === 3 || streak === 6) add(a, '🔥', 'On fire', `${streak} legs in a row ahead of plan`);
     if (CP[i].name === 'Blouberg') add(a, '🗻', 'Summit!', `Blouberg sign-in, loop ${L.loop}`);
-    if (i === 13) add(a, '🔄', 'Halfway!', `162.8 km done in ${dur((a - T(Dp[0])) / M)}`);
+    if (i === 13) add(a, '🔄', 'Halfway!', `162.8 km done in ${dur((a - startT(S)) / M)}`);
     if (i === 5) add(a, '🦉', 'Night 1: no sleep needed', 'Made it to Golf on zero sleep');
     if (Dp[i] != null) {
       const st = (T(Dp[i]) - a) / M, ty = cpType(i), dep = T(Dp[i]);
@@ -533,9 +544,9 @@ function awards(P, S) {
       if (L.cut) add(dep, '✂️', 'Cutoff beaten', `Left ${CP[i].name} ${dur((T(L.cut) - dep) / M)} before the cutoff`);
     }
   }
-  if (A[26] != null) add(T(A[26]), '🏆', 'LoFER 200 finishers', `${dur((T(A[26]) - T(Dp[0])) / M)} for 325.6 km`);
+  if (A[26] != null) add(T(A[26]), '🏆', 'LoFER 200 finishers', `${dur((T(A[26]) - startT(S)) / M)} for 325.6 km`);
   // sunrises
-  for (let t = T(Dp[0]), n = 0; t < Math.min(now(), A[26] ? T(A[26]) : 1e15); t += 15 * M)
+  for (let t = startT(S), n = 0; t < Math.min(now(), A[26] ? T(A[26]) : 1e15); t += 15 * M)
     if (hourOf(t) === 5 && new Date(t).getMinutes() >= 30 && new Date(t).getMinutes() < 45) add(t, '🌅', 'Sunrise #' + (++n), n === 1 ? 'First night done' : `Night ${n} done`);
   return out.filter(a => a.t <= now()).sort((a, b) => a.t - b.t);
 }
