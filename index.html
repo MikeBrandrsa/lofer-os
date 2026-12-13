@@ -75,12 +75,14 @@ a{color:var(--blue)}
   <section id="v-map" class="hide"><div id="map"></div><div class="card sm mut" style="margin-top:12px" id="mapnote">Satellite tiles need signal; areas you've viewed stay available offline. The orange dot is the estimated position from the last check-in and the current pace.</div></section>
   <section id="v-log" class="hide"></section>
   <section id="v-info" class="hide"></section>
+  <section id="v-story" class="hide"></section>
 </main>
 <nav>
   <button data-v="now" class="on"><span>▶</span>Now</button>
   <button data-v="plan"><span>☰</span>Plan</button>
   <button data-v="map"><span>⛰</span>Map</button>
   <button data-v="log"><span>✎</span>Log</button>
+  <button data-v="story"><span>📸</span>Story</button>
   <button data-v="info"><span>ⓘ</span>Info</button>
 </nav>
 <div id="modal" class="modal hide"><div class="sheet" id="sheet"></div></div>
@@ -323,6 +325,7 @@ function render() {
   if (view === 'plan') renderPlan(P, S);
   if (view === 'log') renderLog(S);
   if (view === 'info') renderInfo();
+  if (view === 'story' && !document.getElementById('stprev')) renderStory();
   if (view === 'map') updateMap(P, S);
 }
 function lastUpdateLine(S) {
@@ -515,6 +518,121 @@ function kmEta(km, P) { for (let i = 1; i <= 26; i++) { const L = legs[i - 1], a
 function legsStrip(S) {
   return `<div style="display:flex;gap:2px;margin-top:10px">${legs.map(L => `<div title="${L.name}" style="flex:${L.leg};height:10px;border-radius:2px;background:${S.A[L.i] != null ? 'var(--acc)' : (S.Dp[L.i - 1] != null ? '#fdba74' : '#374151')}"></div>`).join('')}</div>
     <div class="sm mut" style="display:flex;justify-content:space-between;margin-top:3px"><span>Start</span><span>Halfway</span><span>Finish</span></div>`;
+}
+// ---------- story maker ----------
+const ST = {style: 'profile', cp: 'now', photo: null, fonts: false};
+async function loadFonts() {
+  if (ST.fonts) return;
+  const f = [['SB', 'fonts/barlow-condensed-latin-600-normal.woff2', 600], ['SB', 'fonts/barlow-condensed-latin-800-normal.woff2', 800],
+    ['SI', 'fonts/inter-latin-400-normal.woff2', 400], ['SI', 'fonts/inter-latin-600-normal.woff2', 600]];
+  await Promise.all(f.map(async ([n, u, w]) => { const ff = new FontFace(n, `url(${u})`, {weight: String(w)}); await ff.load(); document.fonts.add(ff); }));
+  ST.fonts = true;
+}
+function storyStats(P, S) {
+  let km, el, cp;
+  if (ST.cp === 'now') { km = estKm(P, S); el = (Math.min(now(), S.A[26] ? T(S.A[26]) : 1e15) - startT(S)) / M; cp = S.kind === 'at' || S.kind === 'done' ? S.last : Math.max(0, S.last); }
+  else { cp = +ST.cp; km = legs[cp - 1].km; el = (T(S.A[cp]) - startT(S)) / M; }
+  if (S.kind === 'pre' && ST.cp === 'now') { km = 0; el = 0; cp = 0; }
+  const h = Math.floor(Math.max(0, el) / 60), m = Math.floor(Math.max(0, el) % 60);
+  return {km, pct: km / RACE_KM * 100, up: Math.round(upAt(km)), el: h + ':' + String(m).padStart(2, '0'), cp, mar: Math.floor(km / 42.195)};
+}
+function spaced(c, text, x, y, sp, align) { // text with letter spacing
+  const w = [...text].reduce((a, ch) => a + c.measureText(ch).width + sp, -sp);
+  let cx = align === 'right' ? x - w : align === 'center' ? x - w / 2 : x;
+  for (const ch of text) { c.fillText(ch, cx, y); cx += c.measureText(ch).width + sp; }
+  return w;
+}
+const nf = n => n.toLocaleString('en-ZA').replace(/\s/g, ',');
+const ORANGE = '#f97316', DIM = 'rgba(255,255,255,.3)';
+function shadow(c, on) { c.shadowColor = on ? 'rgba(0,0,0,.38)' : 'transparent'; c.shadowBlur = on ? 14 : 0; c.shadowOffsetY = on ? 2 : 0; }
+// each style draws into a 1000-wide box at (0,0) and returns its height
+const STYLES = {
+  profile: {name: 'Elevation strip', h: 470, draw(c, s) {
+    c.fillStyle = '#fff'; c.textBaseline = 'alphabetic'; shadow(c, 1);
+    c.font = '800 150px SB'; const kmTxt = s.km.toFixed(1); c.fillText(kmTxt, 0, 140);
+    const w = c.measureText(kmTxt).width; c.font = '800 60px SB'; c.fillText(' km', w, 140);
+    c.font = '600 34px SI'; c.textAlign = 'right';
+    [s.pct.toFixed(1) + '%', nf(s.up) + ' m ↑', s.el].forEach((t, k) => c.fillText(t, 1000, 64 + k * 46)); c.textAlign = 'left';
+    // profile
+    const y0 = 190, H = 200, x = k => k / RACE_KM * 1000, y = e => y0 + H - (e - 220) / 780 * H, t = D.track.filter((p, k) => k % 2 === 0);
+    shadow(c, 0);
+    c.beginPath(); c.moveTo(0, y0 + H); t.forEach(p => c.lineTo(x(p[3]), y(p[2]))); c.lineTo(1000, y0 + H); c.closePath(); c.fillStyle = DIM; c.fill();
+    const dn = t.filter(p => p[3] <= s.km);
+    if (dn.length > 1) {
+      c.beginPath(); c.moveTo(0, y0 + H); dn.forEach(p => c.lineTo(x(p[3]), y(p[2]))); c.lineTo(x(s.km), y0 + H); c.closePath(); c.fillStyle = ORANGE; c.globalAlpha = .92; c.fill(); c.globalAlpha = 1;
+      c.beginPath(); dn.forEach((p, k) => k ? c.lineTo(x(p[3]), y(p[2])) : c.moveTo(x(p[3]), y(p[2]))); c.strokeStyle = '#fff'; c.lineWidth = 3; c.stroke();
+    }
+    shadow(c, 1); c.fillStyle = '#fff'; c.globalAlpha = .88; c.font = '600 24px SI';
+    spaced(c, 'LOFER 200', 0, y0 + H + 44, 4); spaced(c, `CP ${s.cp} / 26`, 1000, y0 + H + 44, 4, 'right'); c.globalAlpha = 1;
+  }},
+  bignum: {name: 'Big number', h: 560, draw(c, s) {
+    c.fillStyle = '#fff'; shadow(c, 1); c.globalAlpha = .92; c.font = '600 30px SI'; spaced(c, 'LOFER 200 MILE', 0, 36, 6); c.globalAlpha = 1;
+    c.font = '800 300px SB'; const t = s.pct.toFixed(1); c.fillText(t, -6, 320); const w = c.measureText(t).width; c.font = '800 130px SB'; c.fillText('%', w - 6, 320);
+    // 26 segments
+    shadow(c, 0); let x = 0; const gap = 5, tot = 1000 - gap * 25;
+    legs.forEach(L => { const sw = L.leg / RACE_KM * tot; c.fillStyle = L.i <= s.cp ? ORANGE : DIM; rr(c, x, 370, sw, 22, 4); x += sw + gap; });
+    shadow(c, 1); c.fillStyle = '#fff'; c.font = '600 40px SB';
+    c.textAlign = 'left'; c.fillText(s.km.toFixed(1) + ' KM', 0, 450); c.textAlign = 'center'; c.fillText(nf(s.up) + ' M ↑', 500, 450);
+    c.textAlign = 'right'; c.fillText(`CP ${s.cp}/26`, 1000, 450); c.textAlign = 'left';
+    c.globalAlpha = .88; c.font = '600 26px SI'; spaced(c, s.el + ' ELAPSED', 0, 510, 3); c.globalAlpha = 1;
+  }},
+  minimal: {name: 'Minimal line', h: 260, draw(c, s) {
+    c.fillStyle = '#fff'; shadow(c, 1); let x = 0;
+    [['KM', s.km.toFixed(1)], ['DONE', s.pct.toFixed(1) + '%'], ['UP', nf(s.up)], ['TIME', s.el]].forEach(([l, v]) => {
+      c.globalAlpha = .82; c.font = '400 24px SI'; spaced(c, l, x, 30, 3); c.globalAlpha = 1;
+      c.font = '800 84px SB'; c.fillText(v, x, 112); x += Math.max(c.measureText(v).width, 120) + 56; });
+    shadow(c, 0); c.fillStyle = 'rgba(255,255,255,.38)'; c.fillRect(0, 140, 1000, 3); c.fillStyle = ORANGE; c.fillRect(0, 140, 10 * s.pct, 3);
+    shadow(c, 1); c.fillStyle = '#fff'; c.globalAlpha = .86; c.font = '400 26px SI';
+    const parts = ['lofer 200', `checkpoint ${s.cp} of 26`]; if (s.mar >= 1) parts.push(`marathon ${s.mar} of 7.7`);
+    spaced(c, parts.join(' · '), 0, 190, 1); c.globalAlpha = 1;
+  }},
+};
+function rr(c, x, y, w, h, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); c.fill(); }
+function makeCanvas(withPhoto) {
+  const P = project(), S = state(), s = storyStats(P, S), st = STYLES[ST.style], pad = 40;
+  const cv = document.createElement('canvas'), c = cv.getContext('2d');
+  if (withPhoto && ST.photo) {
+    cv.width = 1080; cv.height = 1920; const im = ST.photo, sc = Math.max(1080 / im.width, 1920 / im.height);
+    c.drawImage(im, (1080 - im.width * sc) / 2, (1920 - im.height * sc) / 2, im.width * sc, im.height * sc);
+    const g = c.createLinearGradient(0, 1920 - st.h - 420, 0, 1920); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.45)'); c.fillStyle = g; c.fillRect(0, 0, 1080, 1920);
+    c.save(); c.translate(40, 1920 - st.h - 170); st.draw(c, s); c.restore();
+  } else {
+    cv.width = 1000 + pad * 2; cv.height = st.h + pad * 2; c.translate(pad, pad); st.draw(c, s);
+  }
+  return cv;
+}
+function renderStory() {
+  const S = state(), v = document.getElementById('v-story');
+  const reached = legs.filter(L => S.A[L.i] != null);
+  v.innerHTML = `<div class="card"><h3>Story maker</h3>
+    <p class="sm mut">Pick a style and a moment. Export a transparent sticker to paste over any photo or video in Instagram, or add a photo for a full 9:16 story.</p>
+    <div style="display:flex;gap:6px;margin:8px 0">${Object.entries(STYLES).map(([k, x]) => `<button class="btn sec" style="margin:0;${ST.style === k ? 'background:var(--acc);color:#111' : ''}" onclick="ST.style='${k}';renderStory()">${x.name}</button>`).join('')}</div>
+    <select id="stcp" style="width:100%;font-size:16px;padding:10px;border-radius:10px;background:var(--card2);color:var(--tx)" onchange="ST.cp=this.value;renderStory()">
+      <option value="now">Right now (live estimate)</option>${reached.reverse().map(L => `<option value="${L.i}" ${ST.cp == L.i ? 'selected' : ''}>CP ${L.i} · ${L.name} · ${L.km} km · ${dt(T(S.A[L.i]))}</option>`).join('')}</select>
+    <div id="stprev" style="margin-top:12px;border-radius:12px;overflow:hidden;background:repeating-conic-gradient(#2a3340 0 25%,#1d2530 0 50%) 0 0/24px 24px;display:flex;justify-content:center;padding:8px"></div>
+    <button class="btn" onclick="shareStory(false)">Share transparent sticker</button>
+    <button class="btn sec" onclick="copySticker()">Copy sticker (paste into Instagram)</button>
+    <label class="btn sec" style="text-align:center">📷 ${ST.photo ? 'Change photo' : 'Add a photo for a full story'}<input type="file" accept="image/*" style="display:none" onchange="pickPhoto(this)"></label>
+    ${ST.photo ? `<button class="btn" onclick="shareStory(true)">Share full story (9:16)</button><button class="btn sec" onclick="ST.photo=null;renderStory()">Remove photo</button>` : ''}
+  </div>`;
+  loadFonts().then(() => {
+    const cv = makeCanvas(!!ST.photo); cv.style.width = ST.photo ? '60%' : '100%'; cv.style.height = 'auto';
+    const box = document.getElementById('stprev'); if (box) { box.innerHTML = ''; box.appendChild(cv); }
+  });
+}
+function pickPhoto(inp) {
+  const f = inp.files && inp.files[0]; if (!f) return;
+  const im = new Image(); im.onload = () => { ST.photo = im; renderStory(); }; im.src = URL.createObjectURL(f);
+}
+async function storyBlob(withPhoto) { await loadFonts(); const cv = makeCanvas(withPhoto); return new Promise(r => cv.toBlob(r, 'image/png')); }
+async function shareStory(withPhoto) {
+  const b = await storyBlob(withPhoto), name = `lofer-${withPhoto ? 'story' : 'sticker'}-${ST.style}.png`, file = new File([b], name, {type: 'image/png'});
+  if (navigator.canShare && navigator.canShare({files: [file]})) { try { await navigator.share({files: [file]}); } catch (e) {} return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = name; a.click();
+}
+async function copySticker() {
+  try { await navigator.clipboard.write([new ClipboardItem({'image/png': storyBlob(false)})]); alert('Sticker copied. In Instagram Stories, tap the text tool and paste, or use the paste bubble.'); }
+  catch (e) { alert('Copy not supported here; use Share instead.'); }
 }
 // ---------- awards ----------
 function awards(P, S) {
@@ -738,12 +856,12 @@ function updateMap(P, S) {
 }
 
 // ---------- boot ----------
-if (FANS) { document.querySelector('nav button[data-v=log]').remove(); document.querySelector('nav button[data-v=info]').remove(); document.querySelector('nav button[data-v=now]').innerHTML = '<span>●</span>Live'; }
+if (FANS) { document.querySelector('nav button[data-v=log]').remove(); document.querySelector('nav button[data-v=info]').remove(); document.querySelector('nav button[data-v=story]').remove(); document.querySelector('nav button[data-v=now]').innerHTML = '<span>●</span>Live'; }
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   view = b.dataset.v; document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
   document.querySelectorAll('main > section').forEach(s => s.classList.toggle('hide', s.id !== 'v-' + view));
   if (view === 'map') { if (!window.maplibregl) loadMapLib(); else { initMap(); setTimeout(() => mapObj && mapObj.resize(), 50); } }
-  render(); window.scrollTo(0, 0);
+  render(); if (view === 'story') renderStory(); window.scrollTo(0, 0);
 });
 function loadMapLib() {
   const c = document.createElement('link'); c.rel = 'stylesheet'; c.href = 'vendor/maplibre-gl.css'; document.head.appendChild(c);
