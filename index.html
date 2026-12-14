@@ -741,6 +741,7 @@ function renderLog(S) {
   let h = `<div class="card"><h3>Check-ins</h3>${ev.length ? '' : '<p class="mut">None yet.</p>'}` + ev.map(e =>
     `<div class="ev"><div><b>${e.type === 'pos' ? '📍 GPS fix, ' + e.km.toFixed(1) + ' km, to' : e.type === 'arr' ? 'Arrived' : 'Left'} ${e.cp === 0 ? 'Start' : CP[e.cp].name}</b> <span class="mut sm">${e.cp ? legs[e.cp - 1].km + ' km' : ''}</span><br><span class="sm">${dt(T(e.t))}${e.dirty ? ' · not sent yet' : ''}</span></div>
      ${RACER ? `<div><button onclick="editEv('${e.id}')">Edit</button><button onclick="delEv('${e.id}')">Delete</button></div>` : ''}</div>`).join('') + '</div>';
+  if (RACER && ev.length) h += `<div class="card"><h3>Start fresh</h3><p class="sm mut">${SIM != null ? 'Wipe all test check-ins and ticks.' : 'Before the race: wipe any leftover test check-ins and ticks, for everyone.'}</p><button class="btn sec" onclick="clearAll()">Delete all check-ins</button></div>`;
   if (RACER) h += `<div class="card"><h3>Forgot to tap?</h3><p class="sm mut">Add a missed check-in with the right time. The plan recalculates from it.</p><button class="btn sec" onclick="manual()">Add a check-in manually</button></div>`;
   document.getElementById('v-log').innerHTML = h;
 }
@@ -771,7 +772,7 @@ function simSet() {
 }
 function simGo() { localStorage.setItem('lofer-sim', String(T(fromLocalInput(document.getElementById('tin').value)) - Date.now())); location.reload(); }
 function simShift(min) { localStorage.setItem('lofer-sim', String(+SIM + min * M)); location.reload(); }
-function simExit() { localStorage.removeItem('lofer-sim'); localStorage.removeItem('lofer-ev-sim'); location.reload(); }
+function simExit() { localStorage.removeItem('lofer-sim'); localStorage.removeItem('lofer-ev-sim'); localStorage.removeItem('lofer-todo-sim'); location.reload(); }
 // ---------- GPS fix ----------
 function gpsFix(i) {
   if (!navigator.geolocation) return alert('No GPS on this device');
@@ -788,8 +789,12 @@ function gpsFix(i) {
   }, err => { alert('No GPS fix: ' + err.message); render(); }, {enableHighAccuracy: true, timeout: 30000, maximumAge: 60000});
 }
 // todo persistence
-function todoDone(k) { return (JSON.parse(localStorage.getItem('lofer-todo') || '{}'))[k]; }
-function toggleTodo(k) { const o = JSON.parse(localStorage.getItem('lofer-todo') || '{}'); o[k] = !o[k]; localStorage.setItem('lofer-todo', JSON.stringify(o)); }
+const TODOKEY = SIM != null ? 'lofer-todo-sim' : 'lofer-todo';
+function todoDone(k) { return (JSON.parse(localStorage.getItem(TODOKEY) || '{}'))[k]; }
+function clearTicks(cp) { const o = JSON.parse(localStorage.getItem(TODOKEY) || '{}');
+  for (const k of Object.keys(o)) if (cp == null || k.startsWith(cp + '-') || k.startsWith('t' + cp + '-') || k.startsWith('t' + (cp + 1) + '-')) delete o[k];
+  localStorage.setItem(TODOKEY, JSON.stringify(o)); }
+function toggleTodo(k) { const o = JSON.parse(localStorage.getItem(TODOKEY) || '{}'); o[k] = !o[k]; localStorage.setItem(TODOKEY, JSON.stringify(o)); }
 function setTrk() { const u = prompt('Race tracker link', localStorage.getItem('lofer-trk') || ''); if (u != null) { localStorage.setItem('lofer-trk', u); render(); } }
 
 // ---------- check-in UI ----------
@@ -818,7 +823,10 @@ function confirmEv(cp, type) {
   clearTimeout(undoTimer); undoTimer = setTimeout(() => toast.classList.add('hide'), 30000);
   window.scrollTo(0, 0);
 }
-function delEv(id, silent) { if (!silent && !confirm('Delete this check-in?')) return; const e = events[id]; e.del = 1; upsert(e); }
+function delEv(id, silent) { if (!silent && !confirm('Delete this check-in?')) return; const e = events[id]; e.del = 1; if (e.cp != null) clearTicks(e.cp); upsert(e); }
+function clearAll() {
+  if (!confirm(SIM != null ? 'Delete ALL test check-ins and ticks?' : 'Delete ALL real check-ins and ticks? Do this only before the race to remove test data.')) return;
+  live().forEach(e => { e.del = 1; e.u = Date.now(); e.dirty = 1; }); saveLocal(); clearTicks(null); render(); syncSoon(); }
 function editEv(id) { const e = events[id];
   sheet(`<h2 style="margin:0 0 6px">Edit time</h2><p class="mut sm">${e.type === 'arr' ? 'Arrived' : 'Left'} ${e.cp ? CP[e.cp].name : 'Start'}</p><input type="datetime-local" id="tin" value="${toLocalInput(T(e.t))}">
   <button class="btn" onclick="saveEdit('${id}')">Save</button><button class="btn sec" onclick="closeSheet()">Cancel</button>`); }
