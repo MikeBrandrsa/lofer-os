@@ -875,11 +875,11 @@ function legProfile(i, frac) {
 }
 function renderPlan(P, S) {
   const cur = S.kind === 'at' ? S.last : S.last + 1;
-  let h = `<div class="card"><h3>Full plan</h3><p class="sm mut">Plan / latest safe / actual or projected (italic). Pace = target moving pace on the leg into that CP. Times are SAST.</p><div class="tblwrap"><table><tr><th>CP</th><th>km</th><th>Pace</th><th>Plan</th><th>Latest</th><th>Actual/proj</th><th>±</th><th>Stop</th><th>Cutoff</th></tr>`;
-  h += `<tr><td>Start</td><td>0</td><td></td><td>${dt(T(D.start))}</td><td></td><td>${S.Dp[0] ? dt(T(S.Dp[0])) : ''}</td><td></td><td></td><td></td></tr>`;
+  let h = `<div class="card"><h3>Full plan</h3><p class="sm mut">Plan / latest safe / actual or projected (italic). Leg time = time on the trail from the previous CP (plan, then actual in bold once done). Pace = target moving pace on that leg. Times are SAST.</p><div class="tblwrap"><table><tr><th>CP</th><th>km</th><th>Pace</th><th>Plan</th><th>Leg time</th><th>Latest</th><th>Actual/proj</th><th>±</th><th>Stop</th><th>Cutoff</th></tr>`;
+  h += `<tr><td>Start</td><td>0</td><td></td><td>${dt(T(D.start))}</td><td></td><td></td><td>${S.Dp[0] ? dt(T(S.Dp[0])) : ''}</td><td></td><td></td><td></td></tr>`;
   for (let i = 1; i <= 26; i++) {
     const L = legs[i - 1], act = S.A[i] != null, t = P.arr[i], diff = (T(L.arr) - t) / M;
-    h += `<tr class="${i === cur ? 'cur' : ''}"><td>${CP[i].name}${i === 13 ? ' ½' : ''}</td><td>${L.km}</td><td>${pace(L.mv, L.leg)}</td><td>${dt(T(L.arr))}</td><td>${hm(T(L.sarr))}</td>
+    h += `<tr class="${i === cur ? 'cur' : ''}"><td>${CP[i].name}${i === 13 ? ' ½' : ''}</td><td>${L.km}</td><td>${pace(L.mv, L.leg)}</td><td>${dt(T(L.arr))}</td><td>${dur(L.mv)}${act && S.Dp[i - 1] != null ? ' · <b>' + dur((T(S.A[i]) - T(S.Dp[i - 1])) / M) + '</b>' : ''} <span class="mut">${L.leg} km</span></td><td>${hm(T(L.sarr))}</td>
       <td>${act ? '<b>' + dt(t) + '</b>' : '<i class="mut">' + dt(t) + '</i>'}</td><td style="color:${diff >= -15 ? 'var(--ok)' : 'var(--warn)'}">${dur(diff, 1)}</td><td>${P.rule[i].stop ? P.rule[i].stop + 'm' : ''}</td><td>${L.cut ? dt(T(L.cut)) : ''}</td></tr>`;
   }
   h += `</table></div></div>${elevationAll(P, S)}`;
@@ -942,7 +942,7 @@ function renderInfo() {
   <div class="card"><h3>Test mode</h3><p class="sm mut">Pretend it's race time and tap through check-ins. Test check-ins stay on this phone and are never sent; your real check-ins are untouched.</p>
     ${SIM != null ? `<p class="sm">Pretend time: <b>${dt(now())}</b></p><button class="btn sec" onclick="simSet()">Change pretend time</button><button class="btn sec" onclick="simShift(60)">+1 hour</button><button class="btn sec" onclick="simExit()">Exit test mode (wipes test check-ins)</button>`
       : `<button class="btn sec" onclick="simSet()">Start test mode</button>`}</div>
-  <div class="card sm mut">LoFER OS v9 · plan from 13 Dec · ${RACER ? 'racer mode (this phone can log check-ins)' : 'team mode (read-only)'}</div>`;
+  <div class="card sm mut">LoFER OS v10 · plan from 13 Dec · ${RACER ? 'racer mode (this phone can log check-ins)' : 'team mode (read-only)'}</div>`;
 }
 function simSet() {
   sheet(`<h2 style="margin:0 0 6px">Pretend time</h2><input type="datetime-local" id="tin" value="${toLocalInput(SIM != null ? now() : T(D.start) - 30 * M)}"><button class="btn" onclick="simGo()">Go</button><button class="btn sec" onclick="closeSheet()">Cancel</button>`);
