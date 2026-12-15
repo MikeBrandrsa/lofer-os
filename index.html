@@ -417,6 +417,7 @@ function renderNow(P, S, st) {
     h += todoTrail(i, dep, P);
     if (RACER) h += `<button class="btn" onclick="ask(${i},'arr')">Arrived at ${CP[i].name}</button>`;
   }
+  h += wxCard(P, S);
   if (TEAMV) h += crewCard(P, S) + pacerHub(P, S) + updateCard(P, S);
   if (TEAMV && trk()) h += trkBtn();
   h += awardsCard(P, S);
@@ -467,6 +468,56 @@ function todoTrail(i, dep, P) {
   if (isNight(now())) items.push('Night: walk the rough bits, eyes on the reflective markers. Sleepy? Caffeinated gel, or a 20 min nap at the next CP.');
   if (legs[i - 1].up > 600) items.push(`Big climb on this leg (+${legs[i - 1].up} m): poles out, hike it, keep the effort easy.`);
   return `<div class="card"><h3>On the trail</h3><ul class="todo" id="todo2">${(() => { const tk = tickKey(i - 1, 'dep'); return items.map((t, k) => `<li data-k="${tk}-${k}" class="${todoDone(tk + '-' + k) ? 'done' : ''}">${t}</li>`).join(''); })()}</ul></div>`;
+}
+// ---------- weather (fetched by each phone straight from Open-Meteo: no Netlify traffic) ----------
+const WXKEY = 'lofer-wx';
+let WX = null; try { WX = JSON.parse(localStorage.getItem(WXKEY) || 'null'); } catch { WX = null; }
+const DROPS = [3, 7, 13, 19, 23, 26];
+function wxPts() { // unique checkpoint locations (+ Base), with their altitude
+  const seen = {}, pts = [{n: 'Base', lat: -33.862, lon: 25.12249, ele: 261}];
+  legs.forEach(L => { if (L.name !== 'Base' && !seen[L.name]) { seen[L.name] = 1; pts.push({n: L.name, lat: L.lat, lon: L.lon, ele: L.ele}); } });
+  return pts;
+}
+async function wxFetch(force) {
+  if (!force && WX && Date.now() - WX.t < 60 * 60000) return;
+  const pts = wxPts();
+  const u = 'https://api.open-meteo.com/v1/forecast?latitude=' + pts.map(p => p.lat).join(',') + '&longitude=' + pts.map(p => p.lon).join(',') +
+    '&elevation=' + pts.map(p => p.ele).join(',') + '&hourly=temperature_2m,precipitation_probability,precipitation,cloud_cover,wind_gusts_10m&timezone=Africa%2FJohannesburg&forecast_days=8';
+  try {
+    const r = await fetch(u); if (!r.ok) throw 0; let j = await r.json(); if (!Array.isArray(j)) j = [j];
+    const by = {}; pts.forEach((p, k) => { const h = j[k].hourly; by[p.n] = {time: h.time, t: h.temperature_2m, pop: h.precipitation_probability, mm: h.precipitation, cc: h.cloud_cover, g: h.wind_gusts_10m}; });
+    WX = {t: Date.now(), by}; localStorage.setItem(WXKEY, JSON.stringify(WX)); render();
+  } catch (e) { /* offline: keep the last forecast */ }
+}
+function hourKey(t) { const x = toLocalInput(t); return x.slice(0, 13) + ':00'; }
+function wxAt(name, t) {
+  const d = WX && WX.by[name === 'Blouberg' ? 'Echo' : name]; if (!d) return null;
+  const k = d.time.indexOf(hourKey(t)); if (k < 0) return null;
+  return {t: d.t[k], pop: d.pop[k], mm: d.mm[k], cc: d.cc[k], g: d.g[k]};
+}
+const sky = (cc, pop) => pop >= 60 ? '🌧' : pop >= 30 ? '🌦' : cc < 25 ? '☀️' : cc < 60 ? '⛅' : '☁️';
+const skyTxt = cc => cc < 25 ? 'clear' : cc < 60 ? 'partly cloudy' : cc < 85 ? 'mostly cloudy' : 'overcast';
+function wxCard(P, S) {
+  if (FANS || !WX) return WX || FANS ? '' : '<div class="card sm mut">Weather loads the next time this phone has signal.</div>';
+  const from = S.kind === 'pre' ? 1 : S.kind === 'at' ? S.last + 1 : S.last + 1;
+  if (from > 26) return '';
+  const to = DROPS.find(d => d >= from) || 26, teamAll = TEAMV;
+  const rowsTo = teamAll ? 26 : to, rows = [];
+  for (let i = from; i <= rowsTo; i++) { const w = wxAt(legs[i - 1].name, P.arr[i]); if (w) rows.push({i, w, eta: P.arr[i]}); }
+  if (!rows.length) return '';
+  const win = rows.filter(r => r.i <= to), ts = win.map(r => r.w.t), flags = [];
+  const tmin = Math.round(Math.min(...ts)), tmax = Math.round(Math.max(...ts)), pmax = Math.max(...win.map(r => r.w.pop || 0)), gmax = Math.round(Math.max(...win.map(r => r.w.g || 0)));
+  const cavg = win.reduce((a, r) => a + (r.w.cc || 0), 0) / win.length;
+  const wet = win.filter(r => (r.w.pop || 0) >= 50); if (wet.length) flags.push(`🌧 Rain likely around ${wet.map(r => CP[r.i].name).join(', ')}: jacket within reach.`);
+  const hot = win.filter(r => r.w.t >= 27); if (hot.length) flags.push(`☀️ Hot around ${hot.map(r => CP[r.i].name).join(', ')}: extra water, sunscreen.`);
+  const cold = win.filter(r => r.w.t <= 13); if (cold.length) flags.push(`🥶 Cold around ${cold.map(r => CP[r.i].name).join(', ')}: warm layer on before you stop.`);
+  if (gmax >= 40) flags.push(`💨 Gusts to ${gmax} km/h: windproof on the exposed ridges.`);
+  const row = r => `<tr${r.i > to ? ' class="mut"' : ''}><td>${CP[r.i].name}${r.i === 13 ? ' ½' : ''}</td><td>${dt(r.eta)}</td><td>${sky(r.w.cc, r.w.pop)} ${Math.round(r.w.t)}°</td><td>${r.w.pop ?? '–'}%${r.w.mm >= 0.2 ? ' · ' + r.w.mm.toFixed(1) + 'mm' : ''}</td><td>${Math.round(r.w.cc)}%</td><td>${Math.round(r.w.g)}</td></tr>`;
+  return `<div class="card"><h3>Weather · to ${to === 26 ? 'the finish' : CP[to].name + (to === 13 ? ' (halfway)' : ' (drop bag)')}</h3>
+    <div class="sm"><b>${skyTxt(cavg)[0].toUpperCase() + skyTxt(cavg).slice(1)}, ${tmin}–${tmax}°C, rain chance up to ${pmax}%, gusts to ${gmax} km/h.</b></div>
+    ${flags.length ? `<ul class="bul sm" style="margin:6px 0">${flags.map(f => `<li>${f}</li>`).join('')}</ul>` : ''}
+    <div class="tblwrap" style="margin-top:6px"><table><tr><th>CP</th><th>Due</th><th>Sky · temp</th><th>Rain</th><th>Cloud</th><th>Gust</th></tr>${rows.map(row).join('')}</table></div>
+    <div class="sm mut" style="margin-top:4px">Forecast for each checkpoint's location and altitude at the time you're due there${teamAll ? ' (grey rows: after the next drop bag)' : ''}. Updated ${dur((Date.now() - WX.t) / M)} ago${online ? '' : ', offline: last saved forecast'}.</div></div>`;
 }
 // ---------- goal & sections ----------
 function goalT() { return R.id === 'mike' && D.goal ? T(D.goal) : T(legs[25].arr); }
@@ -942,7 +993,7 @@ function renderInfo() {
   <div class="card"><h3>Test mode</h3><p class="sm mut">Pretend it's race time and tap through check-ins. Test check-ins stay on this phone and are never sent; your real check-ins are untouched.</p>
     ${SIM != null ? `<p class="sm">Pretend time: <b>${dt(now())}</b></p><button class="btn sec" onclick="simSet()">Change pretend time</button><button class="btn sec" onclick="simShift(60)">+1 hour</button><button class="btn sec" onclick="simExit()">Exit test mode (wipes test check-ins)</button>`
       : `<button class="btn sec" onclick="simSet()">Start test mode</button>`}</div>
-  <div class="card sm mut">LoFER OS v10 · plan from 13 Dec · ${RACER ? 'racer mode (this phone can log check-ins)' : 'team mode (read-only)'}</div>`;
+  <div class="card sm mut">LoFER OS v11 · plan from 13 Dec · ${RACER ? 'racer mode (this phone can log check-ins)' : 'team mode (read-only)'}</div>`;
 }
 function simSet() {
   sheet(`<h2 style="margin:0 0 6px">Pretend time</h2><input type="datetime-local" id="tin" value="${toLocalInput(SIM != null ? now() : T(D.start) - 30 * M)}"><button class="btn" onclick="simGo()">Go</button><button class="btn sec" onclick="closeSheet()">Cancel</button>`);
@@ -1065,10 +1116,10 @@ async function boot() {
   loadLocal();
   D = await (await fetch(R.data)).json();
   legs = D.legs; CP = [{name: 'Base'}].concat(legs.map(L => ({name: L.name})));
-  render(); sync();
+  render(); sync(); wxFetch();
   setInterval(render, 30000);
   setInterval(sync, FANS ? 90000 : 60000);
-  window.addEventListener('online', sync); window.addEventListener('offline', () => { online = false; render(); });
+  window.addEventListener('online', () => { sync(); wxFetch(); }); setInterval(() => wxFetch(), 30 * 60000); window.addEventListener('offline', () => { online = false; render(); });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { render(); sync(); } });
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');
 }
