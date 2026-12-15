@@ -283,6 +283,21 @@ function legSupplies(i, depT, P) {
   return {h, am: Math.ceil(h * FUEL.amPerH), bar: Math.ceil(h * FUEL.barPerH), water, carry: Math.min(2.5, Math.max(1.5, water)),
     night: nightOverlap(depT, depT + mins * M), heat};
 }
+// Fuel bags as packed: one double (2 scoops Almost Monday) + one bar or gel per hour.
+// key = first leg the bag covers; legs = which legs it covers; src = which big bag it lives in
+const BAGS = [[1,[1],3,'Vest'],[2,[2],3,'Vest'],[3,[3],6,'Vest'],[4,[4],2,'Echo bag · visit 1'],[5,[5],4,'Echo bag · visit 1'],[6,[6],4,'Echo bag · visit 1'],[7,[7],2,'Echo bag · visit 1'],
+  [8,[8,9],3,'Echo bag · visit 2'],[10,[10],3,'Echo bag · visit 2'],[11,[11],4,'Echo bag · visit 2'],[12,[12],3,'Echo bag · visit 2'],[13,[13],2,'Echo bag · visit 2'],
+  [14,[14],3,'Halfway bag'],[15,[15],3,'Halfway bag'],[16,[16],4,'Halfway bag'],[17,[17],3,'Halfway bag'],[18,[18,19],5,'Halfway bag'],
+  [20,[20],2,'Echo bag · visit 3'],[21,[21],5,'Echo bag · visit 3'],[22,[22],6,'Echo bag · visit 3'],[23,[23],2,'Echo bag · visit 3'],
+  [24,[24],6,'Echo bag · visit 4'],[25,[25],4,'Echo bag · visit 4'],[26,[26],4,'Echo bag · visit 4']];
+function bagFor(i) { return BAGS.find(b => b[1].includes(i)); }
+function bagLabel(b) { const a = b[1][0] - 1, z = b[1][b[1].length - 1]; return `${a === 0 ? 'Start' : a === 13 ? 'Halfway' : CP[a].name} → ${z === 26 ? 'Finish' : z === 13 ? 'Halfway' : CP[z].name}`; }
+function dblDone(S, kmNow) { // doubles eaten so far, from the bags of finished legs + share of the current one
+  let n = 0;
+  for (const b of BAGS) { const legsIn = b[1].map(i => legs[i - 1]), a = legsIn[0].km - legsIn[0].leg, z = legsIn[legsIn.length - 1].km;
+    if (kmNow >= z) n += b[2]; else if (kmNow > a) n += b[2] * (kmNow - a) / (z - a); }
+  return n;
+}
 // what to do at a stop
 function stopTodo(i, arr, rule, P) {
   const L = legs[i - 1], ty = cpType(i), items = [];
@@ -300,7 +315,7 @@ function stopTodo(i, arr, rule, P) {
   if (nxt) {
     const s = legSupplies(nxt, depT, P), N = legs[nxt - 1];
     items.push([`Water: leave with ${s.carry.toFixed(1)} L each (min 1.5 L rule) for ${N.leg} km / ~${dur(s.h * 60)}`, 1]);
-    items.push([`Fuel for this leg, each: ${s.am} × Almost Monday (21 g) + ${s.bar} bar/gel (62 g/h)`]);
+    const fb = bagFor(nxt); if (fb && fb[0] === nxt) items.push([`Grab fuel bag "${bagLabel(fb)} · ${fb[2]}" from the ${fb[3].toLowerCase()}: ${fb[2]} doubles + ${fb[2]} bars/gels`, 1]);
     if (s.night) items.push(['Night leg: headlamp + spare batteries + handheld torch in reach; layer + buff on hand']);
     if (s.heat > 0.3) items.push(['Hot leg: sunscreen, cap, extra electrolytes']);
     if (s.night && T(D.start) + 30 * 60 * M < depT) items.push(['Caffeine: one caffeinated gel around 01:00–03:00 if fading']);
@@ -356,7 +371,7 @@ function renderNow(P, S, st) {
         <div class="stat"><div class="l">vs plan</div><div class="v">${dur(rule.ahead, 1)}</div><div class="s">planned arrival ${hm(T(L.arr))}</div></div>
         <div class="stat"><div class="l">Buffer</div><div class="v" style="color:${rule.buffer < 30 ? 'var(--warn)' : 'var(--ok)'}">${dur(rule.buffer)}</div><div class="s">latest safe ${hm(T(L.sarr))}</div></div>
       </div>${cutoffLine(i, leaveBy)}</div>`;
-    h += `<div class="card"><h3>Do this here</h3><ul class="todo" id="todo">${stopTodo(i, arr, rule, P).map(([t, hi], k) => `<li data-k="${i}-${k}" class="${hi ? 'hi' : ''} ${todoDone(i + '-' + k) ? 'done' : ''}">${t}</li>`).join('')}</ul>
+    h += `<div class="card"><h3>Do this here</h3><ul class="todo" id="todo">${(() => { const tk = tickKey(i, 'arr'); return stopTodo(i, arr, rule, P).map(([t, hi], k) => `<li data-k="${tk}-${k}" class="${hi ? 'hi' : ''} ${todoDone(tk + '-' + k) ? 'done' : ''}">${t}</li>`).join(''); })()}</ul>
       ${RACER ? `<button class="btn" onclick="ask(${i},'dep')">Leave ${CP[i].name}</button>` : ''}</div>`;
     if (i < 26) h += nextLegCard(i + 1, leaveBy, P, true);
   } else { // on trail
@@ -399,16 +414,16 @@ function nextLegCard(i, depT, P, preview) {
       <div class="stat"><div class="l">${preview ? 'ETA if you leave ' + hm(depT) : 'Projected arrival'}</div><div class="v">${hm(eta)}</div><div class="s">${P.n ? 'your recent pace ×' + P.ratio.toFixed(2) : 'plan pace'}</div></div>
       <div class="stat"><div class="l">Arrive by (latest safe)</div><div class="v">${hm(T(L.sarr))}</div><div class="s">${toLatest >= 0 ? dur(toLatest) + ' from now' : dur(-toLatest) + ' past it'}</div></div>
       <div class="stat"><div class="l">Planned arrival</div><div class="v">${hm(T(L.arr))}</div><div class="s">${day(T(L.arr))}</div></div>
-      <div class="stat"><div class="l">Water · fuel each</div><div class="v">${s.carry.toFixed(1)} L</div><div class="s">${s.am}× Almost Monday + ${s.bar} bar/gel${s.night ? ' · 🌙 night' : ''}</div></div>
+      <div class="stat"><div class="l">Water · fuel bag</div><div class="v">${s.carry.toFixed(1)} L</div><div class="s">bag "${bagLabel(bagFor(i))} · ${bagFor(i)[2]}"${s.night ? ' · 🌙 night' : ''}</div></div>
     </div>${cutoffLine(i, null)}</div>`;
 }
 function todoTrail(i, dep, P) {
   const el2 = Math.max(0, (now() - dep) / M);
-  const nextAM = 30 - (el2 % 30), nextBar = 60 - (el2 % 60);
-  const items = [`Next 21 g Almost Monday in ~${Math.round(nextAM)} min (every 30 min)`, `Next bar/gel in ~${Math.round(nextBar)} min (every hour)`, 'Sip to thirst + electrolytes; salt cap each hour when hot'];
+  const nextH = 60 - (el2 % 60), fb = bagFor(i);
+  const items = [`Next hour's fuel in ~${Math.round(nextH)} min: 1 double Almost Monday + 1 bar or gel`, `This stretch: bag "${bagLabel(fb)} · ${fb[2]}"`, 'Sip to thirst + electrolytes; salt cap each hour when hot'];
   if (isNight(now())) items.push('Night: walk the rough bits, eyes on the reflective markers. Sleepy? Caffeinated gel, or a 20 min nap at the next CP.');
   if (legs[i - 1].up > 600) items.push(`Big climb on this leg (+${legs[i - 1].up} m): poles out, hike it, keep the effort easy.`);
-  return `<div class="card"><h3>On the trail</h3><ul class="todo" id="todo2">${items.map((t, k) => `<li data-k="t${i}-${k}" class="${todoDone('t' + i + '-' + k) ? 'done' : ''}">${t}</li>`).join('')}</ul></div>`;
+  return `<div class="card"><h3>On the trail</h3><ul class="todo" id="todo2">${(() => { const tk = tickKey(i - 1, 'dep'); return items.map((t, k) => `<li data-k="${tk}-${k}" class="${todoDone(tk + '-' + k) ? 'done' : ''}">${t}</li>`).join(''); })()}</ul></div>`;
 }
 // ---------- fun stats ----------
 const TOTAL_UP = 10491, RACE_KM = 325.6, RACE_H = 92;
@@ -462,7 +477,7 @@ function statsCard(P, S) {
       ${st('parkruns', Math.floor(km / 5), '≈ ' + Math.round(km * 1.4) + 'k steps')}
       ${st('Checkpoints', cps + ' / 26', (26 - cps) + ' to go')}
       ${st('Nights done', nights + ' / 4', 'sleep so far ~' + dur(sleep))}
-      ${st('Almost Mondays', '≈ ' + Math.max(0, Math.round(moveH * 2)) + ' each', '≈ ' + (moveH * 62 >= 1000 ? (moveH * 0.062).toFixed(1) + ' kg' : Math.max(0, Math.round(moveH * 62)) + ' g') + ' carbs each incl. bars/gels')}
+      ${(() => { const dd = dblDone(S, km), g = dd * 62; return st('Almost Monday', '≈ ' + Math.round(dd) + ' doubles', '≈ ' + (g >= 1000 ? (g / 1000).toFixed(1) + ' kg' : Math.round(g) + ' g') + ' carbs each, by plan'); })()}
       ${st('Average', km > 1 ? pace(hrs * 60, km) + '/km' : '–', 'all-in, stops included')}
     </div>
     ${next ? `<div class="sm" style="margin-top:10px">Next: ${next.e} <b>${next.n}</b> in ${(next.km - km).toFixed(1)} km</div>` : ''}
@@ -761,11 +776,11 @@ function renderInfo() {
     <li>Real deadline: leave India by Sun 01:00 (cutoff 02:00).</li>
     <li>Sleep: Bravo 20 · Halfway 90 (180 if > 1 h ahead and before 05:00) · Echo ~226 90 · night 4: 2 × 20 if sleepwalking. Alarm every time, no snooze.</li>
     <li>Behind: small stops → 5 min · skip optional naps · Echo → 25 min · halfway last (min 2.5 h).</li>
-    <li>Fuel: 62 g/h each: 21 g Almost Monday every 30 min + a bar/gel every hour. Caffeine nights 2–4 only.</li></ul></div>
+    <li>Fuel: every hour 1 double Almost Monday + 1 bar or gel (~62 g). One labelled bag per stretch. Caffeine nights 2–4 only.</li></ul></div>
   <div class="card"><h3>Test mode</h3><p class="sm mut">Pretend it's race time and tap through check-ins. Test check-ins stay on this phone and are never sent; your real check-ins are untouched.</p>
     ${SIM != null ? `<p class="sm">Pretend time: <b>${dt(now())}</b></p><button class="btn sec" onclick="simSet()">Change pretend time</button><button class="btn sec" onclick="simShift(60)">+1 hour</button><button class="btn sec" onclick="simExit()">Exit test mode (wipes test check-ins)</button>`
       : `<button class="btn sec" onclick="simSet()">Start test mode</button>`}</div>
-  <div class="card sm mut">LoFER OS v3 · plan from 13 Dec · ${RACER ? 'racer mode (this phone can log check-ins)' : 'team mode (read-only)'}</div>`;
+  <div class="card sm mut">LoFER OS v8 · plan from 13 Dec · ${RACER ? 'racer mode (this phone can log check-ins)' : 'team mode (read-only)'}</div>`;
 }
 function simSet() {
   sheet(`<h2 style="margin:0 0 6px">Pretend time</h2><input type="datetime-local" id="tin" value="${toLocalInput(SIM != null ? now() : T(D.start) - 30 * M)}"><button class="btn" onclick="simGo()">Go</button><button class="btn sec" onclick="closeSheet()">Cancel</button>`);
@@ -790,6 +805,7 @@ function gpsFix(i) {
 }
 // todo persistence
 const TODOKEY = SIM != null ? 'lofer-todo-sim' : 'lofer-todo';
+function tickKey(cp, type) { const e = live().find(x => x.cp === cp && x.type === type); return e ? e.id : cp + type; }
 function todoDone(k) { return (JSON.parse(localStorage.getItem(TODOKEY) || '{}'))[k]; }
 function clearTicks(cp) { const o = JSON.parse(localStorage.getItem(TODOKEY) || '{}');
   for (const k of Object.keys(o)) if (cp == null || k.startsWith(cp + '-') || k.startsWith('t' + cp + '-') || k.startsWith('t' + (cp + 1) + '-')) delete o[k];
@@ -876,6 +892,7 @@ function loadMapLib() {
   const s = document.createElement('script'); s.src = 'vendor/maplibre-gl.js'; s.onload = () => { initMap(); }; document.head.appendChild(s);
 }
 async function boot() {
+  if (localStorage.getItem('lofer-ver') !== '8') { localStorage.removeItem('lofer-todo'); localStorage.removeItem('lofer-todo-sim'); localStorage.setItem('lofer-ver', '8'); }
   loadLocal();
   D = await (await fetch('data.json')).json();
   legs = D.legs; CP = [{name: 'Base'}].concat(legs.map(L => ({name: L.name})));
