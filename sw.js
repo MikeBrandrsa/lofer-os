@@ -1,7 +1,7 @@
 // LoFER OS service worker: keeps the whole app usable offline.
-const CACHE = 'lofer-os-v8';
-const SHELL = ['./', './index.html', './data.json', './manifest.webmanifest', './icon.svg',
-  './icon-192.png', './icon-180.png', './vendor/maplibre-gl.js', './vendor/maplibre-gl.css', './fonts/barlow-condensed-latin-600-normal.woff2', './fonts/barlow-condensed-latin-800-normal.woff2', './fonts/inter-latin-400-normal.woff2', './fonts/inter-latin-600-normal.woff2'];
+const CACHE = 'lofer-os-v9';
+const SHELL = ['/', '/index.html', '/data.json', '/data-mike.json', '/manifest.webmanifest', '/icon.svg',
+  '/icon-192.png', '/icon-180.png', '/vendor/maplibre-gl.js', '/vendor/maplibre-gl.css', '/fonts/barlow-condensed-latin-600-normal.woff2', '/fonts/barlow-condensed-latin-800-normal.woff2', '/fonts/inter-latin-400-normal.woff2', '/fonts/inter-latin-600-normal.woff2'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -27,7 +27,7 @@ self.addEventListener('fetch', e => {
   if (url.origin !== location.origin) return;
   // App shell: serve from cache instantly, refresh in the background
   e.respondWith(caches.open(CACHE).then(async c => {
-    const key = url.pathname === '/' ? './index.html' : e.request;
+    const key = e.request.mode === 'navigate' ? '/index.html' : e.request;
     const hit = await c.match(key, { ignoreSearch: true });
     const net = fetch(e.request).then(r => { if (r.ok) c.put(key, r.clone()); return r; }).catch(() => null);
     return hit || (await net) || new Response('Offline', { status: 503 });

@@ -20,3 +20,12 @@
   from = "/team"
   to = "/index.html"
   status = 200
+
+[[redirects]]
+  from = "/mike"
+  to = "/index.html"
+  status = 200
+[[redirects]]
+  from = "/mike/*"
+  to = "/index.html"
+  status = 200
