@@ -99,7 +99,7 @@ a{color:var(--blue)}
 'use strict';
 // ---------- config ----------
 const TZ = 'Africa/Johannesburg';
-const RACE_PHONE = '072 293 4974', RACE_MAIL = 'info@liveadventure.co.za';
+const RACE_PHONE = '072 293 4974', RACE_MAIL = 'info@liveadventure.co.za', RACE_EMERG = '076 027 5280';
 const KIT_SHEET = 'https://docs.google.com/spreadsheets/d/1VlmYA3RcC_6KnhXFblIsAbHjRlrpiGXG7NiVCQ1tcmg/edit';
 const FUEL = {gph: 62, am: 21, amPerH: 2, barPerH: 1};
 const params = new URLSearchParams(location.search);
@@ -424,6 +424,7 @@ function renderNow(P, S, st) {
   h += statsCard(P, S);
   h += finishCard(P);
   h += goalCard(P, S);
+  h += `<div class="card sm">🚨 Race emergency: <a href="tel:${RACE_EMERG.replace(/ /g, '')}"><b>${RACE_EMERG}</b></a></div>`;
   v.innerHTML = h;
   v.querySelectorAll('#todo li, #todo2 li').forEach(li => li.onclick = () => { toggleTodo(li.dataset.k); li.classList.toggle('done'); });
 }
@@ -972,6 +973,7 @@ function renderInfo() {
   const team = location.origin + R.base + '/team', fans = location.origin + R.base + '/live';
   document.getElementById('v-info').innerHTML = `
   <div class="card"><h3>Links</h3><p class="sm">Team & pacers (read-only): <a href="${team}">${team}</a><br>Fans (live stats, shareable): <a href="${fans}">${fans}</a><br>${R.id === 'mb' ? `Kit list: <a href="${KIT_SHEET}" target="_blank">Google Sheet</a><br>` : ''}Race tracker: <span id="trk">${trk() ? `<a href="${trk()}" target="_blank">open</a>` : 'posted on race day'}</span> ${RACER || TEAMV ? `<button class="btn sec" style="display:inline;width:auto;padding:4px 10px;font-size:13px" onclick="setTrk()">${trk() ? 'change' : 'add link'}</button>` : ''}</p>
+  <p style="font-size:18px;font-weight:800;margin:6px 0">🚨 Race emergency: <a href="tel:${RACE_EMERG.replace(/ /g, '')}">${RACE_EMERG}</a></p>
   <p class="sm">Race office: <a href="tel:${RACE_PHONE.replace(/ /g, '')}">${RACE_PHONE}</a> · <a href="mailto:${RACE_MAIL}">${RACE_MAIL}</a></p></div>
   <div class="card"><h3>Rules that cost you</h3><ul class="bul">
     <li>Check in at EVERY CP. Missing one = DQ.</li><li>Blouberg summit sign-in on both loops (30 min penalty).</li>
@@ -993,7 +995,7 @@ function renderInfo() {
   <div class="card"><h3>Test mode</h3><p class="sm mut">Pretend it's race time and tap through check-ins. Test check-ins stay on this phone and are never sent; your real check-ins are untouched.</p>
     ${SIM != null ? `<p class="sm">Pretend time: <b>${dt(now())}</b></p><button class="btn sec" onclick="simSet()">Change pretend time</button><button class="btn sec" onclick="simShift(60)">+1 hour</button><button class="btn sec" onclick="simExit()">Exit test mode (wipes test check-ins)</button>`
       : `<button class="btn sec" onclick="simSet()">Start test mode</button>`}</div>
-  <div class="card sm mut">LoFER OS v11 · plan from 13 Dec · ${RACER ? 'racer mode (this phone can log check-ins)' : 'team mode (read-only)'}</div>`;
+  <div class="card sm mut">LoFER OS v12 · plan from 13 Dec · ${RACER ? 'racer mode (this phone can log check-ins)' : 'team mode (read-only)'}</div>`;
 }
 function simSet() {
   sheet(`<h2 style="margin:0 0 6px">Pretend time</h2><input type="datetime-local" id="tin" value="${toLocalInput(SIM != null ? now() : T(D.start) - 30 * M)}"><button class="btn" onclick="simGo()">Go</button><button class="btn sec" onclick="closeSheet()">Cancel</button>`);
